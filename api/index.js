@@ -1,6 +1,7 @@
 // Vercel serverless entry. vercel.json rewrites every /api/* request here.
 import { getApp } from "../server/config.js";
 import { apiPath } from "../server/app.js";
+import { visitorFromVercel } from "../server/client-ip.js";
 
 async function handler(request) {
   let app;
@@ -13,7 +14,7 @@ async function handler(request) {
       headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
     });
   }
-  return app(request, apiPath(request.url));
+  return app(request, apiPath(request.url), visitorFromVercel(request));
 }
 
 export const GET = handler;

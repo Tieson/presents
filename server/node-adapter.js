@@ -3,6 +3,7 @@
 import { Readable } from "node:stream";
 import { getApp } from "./config.js";
 import { apiPath } from "./app.js";
+import { ipFromNode } from "./client-ip.js";
 
 export async function handleApi(req, res) {
   const proto = req.headers["x-forwarded-proto"] || (req.socket.encrypted ? "https" : "http");
@@ -14,7 +15,7 @@ export async function handleApi(req, res) {
     body: hasBody ? Readable.toWeb(req) : undefined,
     duplex: "half"
   });
-  const response = await getApp()(request, apiPath(url.href));
+  const response = await getApp()(request, apiPath(url.href), { ip: ipFromNode(req) });
   const headers = {};
   response.headers.forEach((v, k) => { headers[k] = v; });
   const cookies = response.headers.getSetCookie?.() || [];

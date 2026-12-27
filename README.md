@@ -18,7 +18,7 @@ zadá heslo a ve stanovený čas si dárek „rozbalí“. Dárky se balí v **J
 - Náhled jako příjemce pro přihlášeného tvůrce (obejde heslo i zámek).
 - **Úvodní stránka** je rozcestník: „Zabalit dárek“ (→ dílna) nebo „Mám kód dárku“. Po rozbalení celého dárku příjemce uvidí pozvánku zabalit vlastní dárek a tip uložit si stránku do záložek.
 - **Příležitosti:** Vánoce, narozeniny, svatba a „Pro radost“ (cokoli jiného). Přepínají se nahoře v dílně. Každá má vlastní název dílny (Ježíškova, Narozeninová, Svatební, Dárková), barvy, texty, výchozí vzhled krabice, částice v pozadí (sníh, konfety, okvětní lístky, jiskry) a **doručení**: na Vánoce přiletí Ježíšek jako světýlko a zazvoní zvoneček, na narozeniny dárek přiletí na balóncích, na svatbu vykvete ze světla, jinak spadne a odrazí se. Box si příležitost pamatuje, takže ji příjemce vidí vždy ve stylu, ve kterém byl zabalený.
-- **Kdo dárek viděl:** dílna ukazuje, kolikrát a kdy se odkaz otevřel a kdy byl dárek rozbalen. Tvůrcovy vlastní návštěvy a náhledy se nepočítají. V seznamu boxů je u každého zámek (zamčeno/odemčeno) a stav „Otevřeno 2×, nerozbaleno“ nebo „Rozbaleno 24. 12. 18:03“.
+- **Kdo dárek viděl:** dílna ukazuje, kolikrát a kdy se odkaz otevřel a kdy byl dárek rozbalen. Tvůrcovy vlastní návštěvy a náhledy se nepočítají. V seznamu boxů je u každého zámek (zamčeno/odemčeno) a stav „Otevřeno 2×, nerozbaleno“ nebo „Rozbaleno 24. 12. 18:03“. **Záznam rozbalení** u boxu vypíše každé rozbalení (posledních 200): čas, zařízení a prohlížeč, IP adresu, jazyk a na Vercelu i přibližné místo. Vidí ho jen tvůrce a smaže se s boxem.
 - **Upozornění:**
   - E-mail obdarovanému **v čas odemčení** (s odkazem, bez hesla), případně hned po ručním odemčení.
   - Tlačítko **Zazvonit zvonečkem** (u narozenin „Zatroubit na frkačku“, u svatby „Cinknout skleničkou“, jinak „Zaťukat na dveře“) pošle e-mail i systémové upozornění. Kdo má dárek otevřený, tomu zazvoní přímo na stránce.
@@ -99,7 +99,7 @@ npm ci && npm run build
 npm start                # http://localhost:3000, data v ./data
 ```
 
-Za reverzní proxy (nginx, Caddy) posílej `X-Forwarded-Proto`, aby cookie dostala příznak `Secure`.
+Za reverzní proxy (nginx, Caddy) posílej `X-Forwarded-Proto`, aby cookie dostala příznak `Secure`. A `X-Forwarded-For`, aby se v záznamu rozbalení objevila adresa návštěvníka, ne proxy.
 
 ## E-maily (SMTP)
 
@@ -136,6 +136,7 @@ Test: `npm test` vyzkouší e-maily proti lokálnímu SMTP serveru. Pro PHP spus
 - Nahrávky: vzkaz i video z rozbalování se nahrávají v prohlížeči a vejdou se do limitu jednoho souboru (`MAX_UPLOAD_MB`, na Vercelu 4 MB), kvalita se podle něj nastaví sama. Kamera a mikrofon vyžadují HTTPS. Video z rozbalování přijme server jen u boxu, kde o něj tvůrce požádal, a jen od toho, kdo dárek rozbalil. Vidí ho pouze tvůrce a počítá se do místa dílny.
 - Limity na dílnu: `MAX_GIFTS` boxů (50) a `MAX_STORAGE_MB` místa na PDF (100 MB). Volitelný `SIGNUP_CODE` omezí zakládání dílen.
 - E-maily: adresa pro odkazy v e-mailu se bere jen z `APP_URL`, nikdy z hlavičky `Host`. Obnova ztraceného odkazu odpoví vždy stejně, takže nejde zjistit, které adresy mají dílnu. Jedna dílna dostane nejvýš jeden e-mail za minutu.
+- Záznam rozbalení obsahuje IP adresy, tedy osobní údaje. Hlavičce `X-Forwarded-For` server věří jen od vlastní reverzní proxy a bere z ní poslední adresu, takže ji návštěvník nepodvrhne.
 - Hesla k dárkům: PBKDF2-SHA256, 210 000 iterací. Špatný pokus server zdrží o 0,6 s.
 - Kód má 12 písmen ze 70 slabik, tedy zhruba 10¹¹ kombinací. Dárek bez hesla je chráněný jen tímhle kódem.
 - Při změně hesla nebo kódu přestanou platit dřív vydané odkazy na PDF.

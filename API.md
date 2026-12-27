@@ -51,6 +51,7 @@ Vyžadují přihlášenou dílnu. Cizí box nebo PDF vrací `404`, jako by neexi
 | GET | `admin/gifts/{code}` | celý box |
 | PUT | `admin/gifts/{code}` | uloží box. `password`: řetězec = nastavit nové, `null` = bez hesla, vynecháno = beze změny. Připojit jde jen PDF vlastní dílny. |
 | DELETE | `admin/gifts/{code}` | smaže box i jeho PDF |
+| GET | `admin/gifts/{code}/opens` | záznam rozbalení, nejnovější první (nejvýš 200): `{ opens: [{ at, ip, place, ua, lang, via }] }` |
 | POST | `admin/gifts/{code}/regenerate-code` | nový kód (adresa), vrátí box |
 | POST | `admin/files` | tělo = surové PDF nebo obrázek (`application/octet-stream`), hlavička `X-File-Name` (URL-encoded), u obrázku volitelně `X-Image-Width` / `X-Image-Height`. Typ server pozná z prvních bajtů (PDF, JPEG, PNG, WebP; nic jiného, ani SVG). Vrátí `{ id, name, size, type, w, h }`. `415 bad_type`, `413 too_large` / `413 quota` |
 | GET | `admin/files/{id}` | náhled PDF nebo fotky pro dílnu |
@@ -112,6 +113,7 @@ Přihlašovací cookie = `<id>.<exp>.<HMAC(APP_SECRET, "ws|id|keyHash[0..16]|exp
 `theme` ∈ christmas, birthday, wedding, general (výchozí christmas). Dílna má `theme` taky: poslední zvolenou příležitost, `PUT workshop { theme }`. A `notifyOpen` (e-mail tvůrci při prvním rozbalení, výchozí `true`).
 `recipientEmail`: komu v čas odemčení přijde e-mail; `notifiedAt`: kdy odešel (při novém budoucím čase se vynuluje).
 Statistiky (`stats` v `GET admin/gifts` a `admin/gifts/{code}`): `{ views, opens, firstViewAt, lastViewAt, firstOpenAt, lastOpenAt }`. Ukládají se zvlášť (Redis `stats:<code>`, soubor `stats/<code>.json`), aby návštěva nikdy nepřepsala tvůrcovu úpravu.
+Záznam rozbalení (`opens`): při každém rozbalení čas, IP adresa, `ua` (User-Agent), `lang` (jazyk prohlížeče), `place` (přibližné místo, posílá ho jen Vercel) a `via` ∈ `password`, `token` (stejný prohlížeč už dárek rozbalil dřív), `none` (dárek bez hesla). Tvůrcovy náhledy se nezapisují. Ukládá se v Redisu `opens:<code>` nebo v souboru `opens/<code>.jsonl` a maže se s boxem nebo při výměně kódu.
 
 `photo` (nebo `null`): obrázek nahraný stejnou dílnou, `caption` do 200 znaků, `frame` ∈ polaroid, postcard. V `PUT` vynechané `photo` = beze změny, `null` = odebrat (soubor se smaže).
 `reveal` ∈ `all` (najednou), `sequential` (postupně), `choice` (vybere příjemce). Neplatné hodnoty server nahradí výchozími; boxy uložené před zavedením těchto polí je dostanou automaticky.

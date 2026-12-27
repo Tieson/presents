@@ -209,12 +209,20 @@ export async function run(base) {
   /* ---------- who looked (views + unwraps) ---------- */
   r = await A("GET", "admin/gifts/" + codeT); ok(r.d.stats?.views === 1 && r.d.stats.opens === 0, "first view counted (recipient), creator's own not");
   await anon("GET", "gifts/" + codeT); await A("GET", "gifts/" + codeT);
-  r = await anon("POST", `gifts/${codeT}/open`, {}); ok(r.s === 200 && r.d.gift.theme === "wedding", "unwrap");
+  const phone = { "user-agent": "Mozilla/5.0 (iPhone) Test/1.0", "accept-language": "cs-CZ,cs;q=0.9,en;q=0.8", "x-forwarded-for": "1.1.1.1, 203.0.113.9" };
+  r = await anon("POST", `gifts/${codeT}/open`, {}, { headers: phone }); ok(r.s === 200 && r.d.gift.theme === "wedding", "unwrap"); const tokT = r.d.token;
   await A("POST", `gifts/${codeT}/open`, { preview: true });
   r = await A("GET", "admin/gifts/" + codeT);
   ok(r.d.stats.views === 2 && r.d.stats.opens === 1 && r.d.stats.firstOpenAt && r.d.stats.firstViewAt <= r.d.stats.lastViewAt, "views + unwraps recorded, creator's preview not");
   r = await A("GET", "admin/gifts"); const rowT = r.d.gifts.find(g => g.code === codeT);
   ok(rowT?.stats?.opens === 1 && rowT.locked === false && rowT.theme === "wedding", "list shows unwraps, lock state and occasion");
+  r = await A("GET", `admin/gifts/${codeT}/opens`); const o1 = r.d.opens?.[0];
+  ok(r.s === 200 && r.d.opens.length === 1 && o1.ua === phone["user-agent"] && o1.lang === "cs-CZ" && o1.via === "none" && Math.abs(Date.now() - Date.parse(o1.at)) < 60000, "unwrap logged with time, browser and language; creator's preview not");
+  ok(/^local/.test(new URL(base).hostname) || /^127\./.test(new URL(base).hostname) ? o1.ip === "203.0.113.9" : !!o1.ip, `unwrap logged with the IP address (${o1.ip})`);
+  await anon("POST", `gifts/${codeT}/open`, { token: tokT }, { headers: { "user-agent": "Second/2.0" } });
+  r = await A("GET", `admin/gifts/${codeT}/opens`); ok(r.d.opens.length === 2 && r.d.opens[0].ua === "Second/2.0" && r.d.opens[0].via === "token", "every unwrap logged, newest first, a repeated one is marked");
+  r = await B("GET", `admin/gifts/${codeT}/opens`); ok(r.s === 404, "B can't read A's log");
+  r = await anon("GET", `admin/gifts/${codeT}/opens`); ok(r.s === 401, "log needs the workshop");
   r = await A("DELETE", "admin/gifts/" + codeT); ok(r.s === 200, "delete box (its stats go too)");
 
   /* ---------- rotate the secret link ---------- */

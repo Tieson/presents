@@ -44,12 +44,13 @@ if (url) {
   const { createApp, apiPath } = await import("../server/app.js");
   const { fsStorage } = await import("../server/storage/fs.js");
   const { vercelStorage } = await import("../server/storage/vercel.js");
+  const { ipFromNode, visitorFromVercel } = await import("../server/client-ip.js");
   const { Readable } = await import("node:stream");
 
   // minimal Node http → Web handler bridge for an explicit app instance
   const serve = app => http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://localhost");
-    const r = await app(new Request(u, { method: req.method, headers: req.headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : Readable.toWeb(req), duplex: "half" }), apiPath(u.href));
+    const r = await app(new Request(u, { method: req.method, headers: req.headers, body: ["GET", "HEAD"].includes(req.method) ? undefined : Readable.toWeb(req), duplex: "half" }), apiPath(u.href), { ip: ipFromNode(req) });
     const h = {}; r.headers.forEach((v, k) => { h[k] = v; });
     res.writeHead(r.status, h);
     if (r.body) Readable.fromWeb(r.body).pipe(res); else res.end();
@@ -62,7 +63,7 @@ if (url) {
   s1.close(); fs.rmSync(tmp, { recursive: true, force: true });
 
   // 2) Vercel storage against a fake Upstash REST endpoint + fake Blob
-  const hashes = new Map(), sets = new Map();
+  const hashes = new Map(), sets = new Map(), lists = new Map();
   const H = k => hashes.get(k) ?? hashes.set(k, new Map()).get(k);
   const S = k => sets.get(k) ?? sets.set(k, new Set()).get(k);
   const zsets = new Map();
@@ -83,7 +84,10 @@ if (url) {
       case "ZADD": { const z = Z(key); z.set(a[1], Number(a[0])); return 1; }
       case "ZREM": return Z(key).delete(a[0]) ? 1 : 0;
       case "ZRANGEBYSCORE": { const max = a[1] === "+inf" ? Infinity : Number(a[1]); return [...Z(key)].filter(([, sc]) => sc >= Number(a[0] === "-inf" ? -Infinity : a[0]) && sc <= max).sort((x, y) => x[1] - y[1]).map(([m]) => m); }
-      case "DEL": for (const k of [key, ...a]) { hashes.delete(k); sets.delete(k); zsets.delete(k); } return 1;
+      case "LPUSH": lists.set(key, [String(a[0]), ...(lists.get(key) || [])]); return lists.get(key).length;
+      case "LTRIM": lists.set(key, (lists.get(key) || []).slice(Number(a[0]), Number(a[1]) + 1)); return "OK";
+      case "LRANGE": return (lists.get(key) || []).slice(Number(a[0]), Number(a[1]) + 1);
+      case "DEL": for (const k of [key, ...a]) { hashes.delete(k); sets.delete(k); zsets.delete(k); lists.delete(k); } return 1;
       default: throw new Error(`unsupported ${cmd}`);
     }
   }
@@ -115,7 +119,7 @@ if (url) {
     for (const [cmd, k, ...rest] of req.url.endsWith("/pipeline") ? p : [p]) { touched.add(k); if (cmd === "DEL") rest.forEach(x => touched.add(x)); }
   } catch {} }); });
   await suite("Node + Vercel úložiště (Redis/Blob v paměti, prefix klíčů present:)", await listen(s2));
-  const leftovers = [...hashes.values()].reduce((n, m) => n + m.size, 0) + [...sets.values()].reduce((n, s) => n + s.size, 0) + [...zsets.values()].reduce((n, z) => n + z.size, 0) + blobs.size;
+  const leftovers = [...hashes.values()].reduce((n, m) => n + m.size, 0) + [...sets.values()].reduce((n, s) => n + s.size, 0) + [...zsets.values()].reduce((n, z) => n + z.size, 0) + [...lists.values()].reduce((n, l) => n + l.length, 0) + blobs.size;
   check(leftovers === 0, leftovers === 0 ? "po smazání dílen nezůstala v Redisu ani Blobu žádná data" : `v úložišti zůstalo ${leftovers} záznamů`);
   const outside = [...touched].filter(k => !String(k).startsWith("present:"));
   check(touched.size > 0 && outside.length === 0, outside.length ? `klíče mimo prefix: ${outside.join(", ")}` : `všech ${touched.size} použitých klíčů v Redisu začíná na present:`);
@@ -146,7 +150,15 @@ if (url) {
   const n1 = await vs.bumpStats("aaa-bbb", "open", "2026-01-01T00:00:00.000Z"), n2 = await vs.bumpStats("aaa-bbb", "open", "2026-01-02T00:00:00.000Z");
   const st = await vs.getStats("aaa-bbb");
   check(n1 === 1 && n2 === 2 && st.opens === 2 && st.firstOpenAt === "2026-01-01T00:00:00.000Z" && st.lastOpenAt === "2026-01-02T00:00:00.000Z", "Redis: statistiky (první/poslední)");
+  for (let i = 1; i <= 205; i++) await vs.addOpen("aaa-bbb", { at: String(i) });
+  const log = await vs.listOpens("aaa-bbb");
+  check(log.length === 200 && log[0].at === "205" && log[199].at === "6", "Redis: záznam rozbalení, nejnovější první, nejvýš 200");
   await vs.deleteGift("aaa-bbb");
+  check(!(await vs.listOpens("aaa-bbb")).length, "Redis: záznam rozbalení zmizí s boxem");
+  const vis = visitorFromVercel(new Request("http://h/", { headers: { "x-real-ip": "203.0.113.7", "x-vercel-ip-city": "Hradec%20Kr%C3%A1lov%C3%A9", "x-vercel-ip-country": "CZ" } }));
+  check(vis.ip === "203.0.113.7" && vis.place === "Hradec Králové, CZ", "Vercel: IP adresa a přibližné místo");
+  const from = (peer, xff) => ipFromNode({ socket: { remoteAddress: peer }, headers: xff ? { "x-forwarded-for": xff } : {} });
+  check(from("::ffff:198.51.100.4", "1.1.1.1") === "198.51.100.4" && from("172.17.0.1", "1.1.1.1, 203.0.113.9") === "203.0.113.9" && from("::1") === "::1", "IP adresa: X-Forwarded-For platí jen od vlastní proxy");
   const left4 = [...hashes.keys(), ...sets.keys(), ...zsets.keys()].filter(k => !/^present:(workshops|keys|emails)$/.test(k));
   check(!(await vs.getStats("aaa-bbb")).opens && !left4.some(k => /due|subs|inbox|stats/.test(k)), "Redis: po úklidu nic nezůstalo");
   redisSrv.close();
