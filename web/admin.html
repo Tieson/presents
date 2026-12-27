@@ -58,28 +58,27 @@
         <button class="btn gold" type="submit" id="createBtn">Založit dílnu</button>
       </form>
 
-      <form id="loginForm" class="login-card" novalidate>
-        <h2>Už mám dílnu</h2>
-        <div class="w-field">
-          <label for="loginKey">Tajný odkaz nebo klíč</label>
-          <input id="loginKey" class="login-input mono" type="text" placeholder="…/dilna#klic=…" autocomplete="off" spellcheck="false" autocapitalize="off">
-          <p class="w-hint">Stačí odkaz otevřít, nebo ho sem vlož celý.</p>
-        </div>
-        <button class="btn" type="submit" id="loginBtn">Otevřít dílnu</button>
-        <button class="w-link" type="button" id="lostBtn" hidden>Ztratil(a) jsem odkaz</button>
-      </form>
-
-      <!-- lost link: shown instead of the sign-in card when e-mails are on -->
-      <form id="lostForm" class="login-card" novalidate hidden>
-        <h2>Ztracený odkaz</h2>
-        <div class="w-field">
-          <label for="lostEmail">E-mail uložený u dílny</label>
-          <input id="lostEmail" class="login-input" type="email" maxlength="200" placeholder="tom@example.cz" autocomplete="email">
-          <p class="w-hint">Pošleme na něj odkaz do všech dílen, které k té adrese patří.</p>
-        </div>
-        <button class="btn" type="submit" id="lostSend">Poslat odkaz</button>
-        <button class="w-link" type="button" id="lostBack">Zpět, odkaz mám</button>
-      </form>
+      <section class="login-card" aria-labelledby="haveTitle">
+        <h2 id="haveTitle">Už mám dílnu</h2>
+        <form id="loginForm" class="w-form" aria-label="Otevřít tajným odkazem" novalidate>
+          <div class="w-field">
+            <label for="loginKey">Tajný odkaz nebo klíč</label>
+            <input id="loginKey" class="login-input mono" type="text" placeholder="…/dilna#klic=…" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="loginKeyHint">
+            <p class="w-hint" id="loginKeyHint">Stačí odkaz otevřít, nebo ho sem vlož celý.</p>
+          </div>
+          <button class="btn" type="submit" id="loginBtn">Otevřít dílnu</button>
+        </form>
+        <!-- shown when the server can send e-mails -->
+        <form id="mailForm" class="w-form w-or" aria-label="Poslat přístup e-mailem" novalidate hidden>
+          <div class="w-field">
+            <label for="mailTo">Nebo přístup e-mailem</label>
+            <input id="mailTo" class="login-input" type="email" maxlength="200" placeholder="tom@example.cz" autocomplete="email" spellcheck="false" autocapitalize="off" enterkeyhint="send" aria-describedby="mailHint mailMsg">
+            <p class="w-hint" id="mailHint">Přijdou ti odkazy do všech dílen, u kterých máš tenhle e-mail uložený. Dílnu bez e-mailu otevře jen její tajný odkaz.</p>
+          </div>
+          <button class="btn" type="submit" id="mailBtn">Poslat přístup</button>
+          <p class="w-msg" id="mailMsg" role="status" aria-live="polite"></p>
+        </form>
+      </section>
     </div>
     <div class="try-card">
       <div>
@@ -98,7 +97,7 @@
     <span class="monogram" aria-hidden="true"></span>
     <p class="eyebrow ruled">Dílna je připravená</p>
     <h1 class="created-title">Tvůj tajný <em class="foil">odkaz</em></h1>
-    <p class="login-note">Tímhle odkazem se do dílny dostaneš z jakéhokoli zařízení. Jiný přístup neexistuje, tak si ho hned ulož.</p>
+    <p class="login-note" id="createdNote">Tímhle odkazem se do dílny dostaneš z jakéhokoli zařízení. Jiný přístup neexistuje, tak si ho hned ulož.</p>
     <div class="keybox">
       <code class="mono" id="createdLink"></code>
       <button type="button" class="btn small gold" id="createdCopy">Kopírovat</button>
@@ -507,6 +506,17 @@
       <button class="btn gold" type="submit" id="syncKeyGo">Přihlásit a uložit dárky</button>
     </div>
   </form>
+  <form class="acct-block" id="syncMailForm" aria-label="Poslat přístup e-mailem" novalidate hidden>
+    <div class="field">
+      <label for="syncMailTo" class="label">Odkaz nemáš po ruce?</label>
+      <input id="syncMailTo" class="input" type="email" maxlength="200" placeholder="e-mail uložený u dílny" autocomplete="email" spellcheck="false" autocapitalize="off" enterkeyhint="send" aria-describedby="syncMailHint syncMailMsg">
+      <p class="hint" id="syncMailHint">Pošleme ti ho. Otevři ho v tomhle prohlížeči a nabídneme ti dárky přenést. Dílnu bez e-mailu otevře jen její tajný odkaz.</p>
+    </div>
+    <div class="acct-row">
+      <button class="btn small" type="submit" id="syncMailBtn">Poslat přístup</button>
+    </div>
+    <p class="sync-msg" id="syncMailMsg" role="status" aria-live="polite"></p>
+  </form>
   <p class="sync-msg" id="syncMsg" role="status" aria-live="polite"></p>
   <div class="chips sync-alt">
     <button type="button" class="chip quiet" id="syncSwitch">Už účet mám</button>
@@ -559,7 +569,7 @@
       <div class="field">
         <label for="aEmail" class="label">E-mail (nepovinný)</label>
         <input id="aEmail" class="input" type="email" maxlength="200" placeholder="pro připomenutí odkazu, až to půjde">
-        <p class="hint" id="aEmailHint" hidden>Když odkaz ztratíš, pošleme ti ho sem. Na tuhle adresu přijde i nový odkaz po výměně.</p>
+        <p class="hint" id="aEmailHint" hidden></p>
       </div>
       <div class="acct-row">
         <span class="meta-line" id="acctUsage"></span>

@@ -5,7 +5,7 @@ import path from "node:path";
  * Plain file storage:
  *   data/workshops/<id>.json     workshop (account)
  *   data/keys/<sha256>.json      { id } – finds a workshop by the hash of its secret key
- *   data/emails/<sha256>.json    { ids } – workshops saved with an e-mail address (lost-link e-mails)
+ *   data/emails/<sha256>.json    { ids } – workshops saved with an e-mail address (access by e-mail)
  *   data/gifts/<code>.json       box (has `owner` = workshop id)
  *   data/stats/<code>.json       views / unwraps of a box (kept apart, so a visit never overwrites an edit)
  *   data/opens/<code>.jsonl      log of unwraps, one per line (time, IP, browser), the newest OPENS_KEPT
@@ -53,6 +53,8 @@ export function fsStorage(dataDir) {
     return out;
   }
 
+  const mailed = new Map();                // sha256(e-mail) → when an access e-mail may go out again; one process, so memory will do
+
   return {
     /* workshops */
     async getWorkshop(id) { await ready; return safe(id) ? readJson(path.join(dirs.workshops, `${id}.json`)) : null; },
@@ -68,6 +70,14 @@ export function fsStorage(dataDir) {
       const file = path.join(dirs.emails, `${hash}.json`);
       if (ids.length) await writeAtomic(file, JSON.stringify({ ids })); else await fs.rm(file, { force: true });
     },
+    async claimMail(hash, gapMs) {
+      const now = Date.now();
+      for (const [h, until] of mailed) if (until <= now) mailed.delete(h);
+      if (mailed.has(hash)) return false;
+      mailed.set(hash, now + gapMs);
+      return true;
+    },
+    async releaseMail(hash) { mailed.delete(hash); },
 
     /* gifts */
     async listGiftsByOwner(owner) { await ready; return (await readAll(dirs.gifts)).filter(g => g.owner === owner); },

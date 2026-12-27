@@ -59,7 +59,7 @@ const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&
 
 /**
  * kind: "welcome" (just created), "link" (asked for it in the workshop),
- *       "recover" (lost link, asked by e-mail), "rotated" (link was replaced)
+ *       "recover" (asked for access with just the address), "rotated" (link was replaced)
  */
 export function linkMessage(kind, { name, link }) {
   const subject = {
@@ -71,29 +71,52 @@ export function linkMessage(kind, { name, link }) {
   const lead = {
     welcome: "dílna je připravená. Tímhle odkazem se do ní dostaneš z jakéhokoli zařízení:",
     link: "posíláme odkaz do tvé dílny, jak sis řekl(a):",
-    recover: "někdo (nejspíš ty) požádal o odkaz do dílny s touhle e-mailovou adresou. Tady je:",
+    recover: "někdo (nejspíš ty) požádal o přístup do dílny s touhle e-mailovou adresou. Tady je odkaz:",
     rotated: "odkaz do dílny byl právě vyměněn za nový. Starý už neplatí. Nový je tady:"
   }[kind];
   const foot = kind === "recover"
-    ? "Pokud jsi o odkaz nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane."
+    ? "Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane."
     : "Kdo má odkaz, může dárky upravovat, tak ho nikomu nepřeposílej.";
 
   const text = `Ahoj,\n\n${lead}\n\n${link}\n\n${foot}\n\nVeselé Vánoce\nJežíškova dílna\n`;
-  const html = `<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">
+  return { subject, text, html: linkHtml(name, lead, linkRows(link, "24px 32px"), foot) };
+}
+
+const linkRows = (link, pad) => `<tr><td align="center" style="padding:${pad}">
+<a href="${escHtml(link)}" style="display:inline-block;padding:15px 26px;background:#d6b26a;color:#2a1a10;font:bold 13px/1 Arial,sans-serif;letter-spacing:3px;text-transform:uppercase;text-decoration:none;border-radius:3px">Otevřít dílnu</a>
+</td></tr>
+<tr><td style="padding:0 32px;font:12px/1.5 'Courier New',monospace;color:#b7b29a;word-break:break-all;text-align:center">${escHtml(link)}</td></tr>`;
+
+const linkHtml = (heading, lead, rows, foot) => `<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#05140e;padding:32px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#0b241a;border:1px solid #d6b26a;font-family:Georgia,'Times New Roman',serif;color:#f3ead6">
 <tr><td style="padding:36px 32px 8px;text-align:center">
 <p style="margin:0;font:12px/1 Arial,sans-serif;letter-spacing:4px;text-transform:uppercase;color:#d6b26a">Ježíškova dílna</p>
-<h1 style="margin:14px 0 0;font-weight:normal;font-style:italic;font-size:30px;line-height:1.15;color:#f6e3ad">${escHtml(name)}</h1>
+<h1 style="margin:14px 0 0;font-weight:normal;font-style:italic;font-size:30px;line-height:1.15;color:#f6e3ad">${escHtml(heading)}</h1>
 </td></tr>
 <tr><td style="padding:18px 32px 0;font:16px/1.55 Arial,sans-serif;color:#e8e0cc">Ahoj,<br>${escHtml(lead)}</td></tr>
-<tr><td align="center" style="padding:24px 32px">
-<a href="${escHtml(link)}" style="display:inline-block;padding:15px 26px;background:#d6b26a;color:#2a1a10;font:bold 13px/1 Arial,sans-serif;letter-spacing:3px;text-transform:uppercase;text-decoration:none;border-radius:3px">Otevřít dílnu</a>
-</td></tr>
-<tr><td style="padding:0 32px;font:12px/1.5 'Courier New',monospace;color:#b7b29a;word-break:break-all;text-align:center">${escHtml(link)}</td></tr>
+${rows}
 <tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">${escHtml(foot)}<br><br>Veselé Vánoce<br>Ježíškova dílna</td></tr>
 </table></td></tr></table></body></html>`;
-  return { subject, text, html };
+
+/**
+ * Asked for access by e-mail: every workshop saved with that address in one message.
+ * items: [{ name, link, gifts, createdAt }]; a single one gets the plain "recover" message.
+ */
+export function accessMessage(items) {
+  if (items.length === 1) return linkMessage("recover", items[0]);
+  const lead = "někdo (nejspíš ty) požádal o přístup k dílnám s touhle e-mailovou adresou. Každá má svůj odkaz:";
+  const foot = "Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane.";
+  // several workshops often share the default name, so say what tells them apart
+  const about = w => `${w.gifts ? `${w.gifts} ${w.gifts === 1 ? "dárek" : w.gifts < 5 ? "dárky" : "dárků"}` : "zatím bez dárků"}, založená ${
+    new Intl.DateTimeFormat("cs-CZ", { timeZone: "Europe/Prague", day: "numeric", month: "numeric", year: "numeric" }).format(new Date(w.createdAt))}`;
+  return {
+    subject: `Odkazy do tvých dílen (${items.length})`,
+    text: `Ahoj,\n\n${lead}\n\n${items.map(w => `${w.name} (${about(w)})\n${w.link}`).join("\n\n")}\n\n${foot}\n\nVeselé Vánoce\nJežíškova dílna\n`,
+    html: linkHtml("Tvoje dílny", lead, items.map(w => `<tr><td style="padding:28px 32px 0;text-align:center"><span style="font-style:italic;font-size:22px;line-height:1.2;color:#f6e3ad">${escHtml(w.name)}</span><br>
+<span style="font:13px/1.6 Arial,sans-serif;color:#b7b29a">${escHtml(about(w))}</span></td></tr>
+${linkRows(w.link, "12px 32px")}`).join("\n"), foot)
+  };
 }
 
 /* ---------- gift e-mails (same wording in php/api.php) ---------- */

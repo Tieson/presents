@@ -163,8 +163,8 @@ import "./rec.js";
   rawApi("info").then(i => { info = i || info; applyInfo(); }, () => {});
   function applyInfo() {
     if (!info.mail) return;
-    $("cEmailHint").textContent = "Pošleme ti na něj odkaz do dílny, ať o něj nepřijdeš. Nic jiného ti posílat nebudeme.";
-    $("lostBtn").hidden = false;
+    $("cEmailHint").textContent = "Pošleme ti na něj odkaz do dílny, a když ho ztratíš, pošleš si ho znovu. Bez e-mailu otevře dílnu jen tajný odkaz.";
+    $("mailForm").hidden = false;
     $("aEmail").placeholder = "kam poslat odkaz do dílny";
     $("aEmailHint").hidden = false;
   }
@@ -186,7 +186,7 @@ import "./rec.js";
     try { $("acct").open && $("acct").close(); } catch { /* ignore */ }
     showScreen("login");
     $("loginMsg").textContent = message;
-    $("loginMsg").classList.toggle("ok", false);
+    for (const id of ["mailMsg", "syncMailMsg"]) $(id).textContent = "";
   }
 
   function setWorkshop(w) {
@@ -201,6 +201,21 @@ import "./rec.js";
     try { await fn(); } finally { btn.disabled = false; }
   }
 
+  /** A new workshop: its secret link, to be saved before going on */
+  function showCreated({ workshop, mailed }) {
+    const byMail = info.mail && workshop.email;
+    $("createdLink").textContent = linkFor(workshop.key);
+    $("createdNote").textContent = byMail
+      ? `Tímhle odkazem se do dílny dostaneš z jakéhokoli zařízení. Když ho ztratíš, necháš si přístup poslat na ${workshop.email}.`
+      : "Tímhle odkazem se do dílny dostaneš z jakéhokoli zařízení. Jiný přístup neexistuje, tak si ho hned ulož.";
+    $("createdMailed").hidden = !mailed;
+    if (mailed) $("createdMailed").textContent = `Odkaz jsme ti poslali i na ${workshop.email}. Kdyby nedorazil, mrkni do spamu. I tak si ho radši ulož.`;
+    $("createdSaved").checked = false;
+    $("createdGo").disabled = true;
+    showScreen("created");
+    window.XDfx?.burst(innerWidth / 2, innerHeight * .3, 120);
+  }
+
   $("createForm").addEventListener("submit", e => {
     e.preventDefault();
     $("loginMsg").textContent = "";
@@ -210,13 +225,7 @@ import "./rec.js";
         if (!$("cCodeWrap").hidden) body.signupCode = $("cCode").value;
         const res = await rawApi("workshop", { method: "POST", admin: true, body });
         setWorkshop(res.workshop);
-        $("createdLink").textContent = linkFor(res.workshop.key);
-        $("createdMailed").hidden = !res.mailed;
-        if (res.mailed) $("createdMailed").textContent = `Odkaz jsme ti poslali i na ${res.workshop.email}. Kdyby nedorazil, mrkni do spamu. I tak si ho radši ulož.`;
-        $("createdSaved").checked = false;
-        $("createdGo").disabled = true;
-        showScreen("created");
-        window.XDfx?.burst(innerWidth / 2, innerHeight * .3, 120);
+        showCreated(res);
       } catch (err) {
         if (err.code === "bad_signup_code") {
           const first = $("cCodeWrap").hidden;
@@ -258,32 +267,29 @@ import "./rec.js";
     });
   });
 
-  /* lost link → e-mail */
-  function showLost(on) {
-    $("loginForm").hidden = on;
-    $("lostForm").hidden = !on;
-    $("loginMsg").textContent = "";
-    $("loginMsg").classList.remove("ok");
-    setTimeout(() => (on ? $("lostEmail") : $("loginKey")).focus(), 30);
-  }
-  $("lostBtn").addEventListener("click", () => showLost(true));
-  $("lostBack").addEventListener("click", () => showLost(false));
-  $("lostForm").addEventListener("submit", e => {
-    e.preventDefault();
-    const email = $("lostEmail").value.trim();
-    const msg = $("loginMsg");
-    msg.classList.remove("ok");
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { msg.textContent = "Napiš e-mail, který máš u dílny uložený."; $("lostEmail").focus(); return; }
-    busy($("lostSend"), async () => {
-      try {
-        await rawApi("workshop/recover", { method: "POST", admin: true, body: { email } });
-        msg.textContent = `Pokud k adrese ${email} patří nějaká dílna, odkaz už ti letí e-mailem. Mrkni i do spamu.`;
-        msg.classList.add("ok");
-      } catch (err) {
-        msg.textContent = err.message;
+  /* access by e-mail: links to every workshop saved with the address (the server never says whether there is one) */
+  function wireMailAccess(form, input, btn, msg) {
+    const say = (text, state = "") => { msg.textContent = text; msg.classList.toggle("error", state === "error"); };
+    input.addEventListener("input", () => { if (input.getAttribute("aria-invalid")) { input.removeAttribute("aria-invalid"); say(""); } });
+    form.addEventListener("submit", e => {
+      e.preventDefault();
+      const email = input.value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        say("Napiš celou e-mailovou adresu, třeba tom@example.cz.", "error");
+        input.setAttribute("aria-invalid", "true"); input.focus();
+        return;
       }
+      say("Posílám…");
+      busy(btn, async () => {
+        try {
+          await rawApi("workshop/recover", { method: "POST", admin: true, remote: true, body: { email } });
+          say(`Jestli je ${email} u nějaké dílny uložený, přístup ti za chvilku dorazí. Mrkni i do spamu.`);
+        } catch (err) { say(err.message, "error"); }
+      });
     });
-  });
+  }
+  wireMailAccess($("mailForm"), $("mailTo"), $("mailBtn"), $("mailMsg"));
+  wireMailAccess($("syncMailForm"), $("syncMailTo"), $("syncMailBtn"), $("syncMailMsg"));
 
   /* account panel */
   function fillAccount() {
@@ -291,6 +297,8 @@ import "./rec.js";
     $("aName").value = ws.name || "";
     $("aEmail").value = ws.email || "";
     $("acctSend").hidden = !(info.mail && ws.email);
+    $("aEmailHint").textContent = ws.email ? "Když odkaz ztratíš, pošleš si na něj přístup z přihlašovací stránky. Přijde sem i nový odkaz po výměně."
+      : "Bez e-mailu otevře dílnu jen tajný odkaz. Když ho vyplníš, můžeš si přístup kdykoli poslat.";
     $("aNotifyOpen").checked = ws.notifyOpen !== false;
     $("aNotifyOpen").disabled = !(info.mail && ws.email);
     $("aNotifyHint").textContent = !info.mail ? "Posílání e-mailů zatím není na serveru zapnuté."
@@ -379,9 +387,10 @@ import "./rec.js";
 
   $("logout").addEventListener("click", async () => {
     if (isDirty() && !(await confirmDialog({ title: "Odhlásit bez uložení?", text: "Neuložené změny v boxu se ztratí.", ok: "Odhlásit" }))) return;
-    if (!(await confirmDialog({ title: "Odhlásit na tomhle zařízení?", text: "Zpátky se dostaneš jen tajným odkazem. Máš ho uložený?", ok: "Odhlásit" }))) return;
+    if (!(await confirmDialog({ title: "Odhlásit na tomhle zařízení?", text: info.mail && ws.email
+      ? `Zpátky se dostaneš tajným odkazem, nebo si necháš přístup poslat na ${ws.email}.` : "Zpátky se dostaneš jen tajným odkazem. Máš ho uložený?", ok: "Odhlásit" }))) return;
     try { await rawApi("workshop/logout", { method: "POST", admin: true }); } catch { /* ignore */ }
-    showLogin("Odhlášeno. Do dílny se vrátíš svým tajným odkazem.");
+    showLogin("Odhlášeno.");
   });
 
   $("acctDelete").addEventListener("click", async () => {
@@ -493,6 +502,7 @@ import "./rec.js";
   function syncMode(key) {
     $("syncForm").hidden = key;
     $("syncKeyForm").hidden = !key;
+    $("syncMailForm").hidden = !(key && info.mail && !syncWs);
     $("syncSwitch").textContent = key ? "Účet ještě nemám" : "Už účet mám";
   }
   function openSync(why = "") {
@@ -525,13 +535,7 @@ import "./rec.js";
       cur = draft = null; snapshot = "";
       setWorkshop((await rawApi("workshop", { admin: true })).workshop);
       if (created) {
-        $("createdLink").textContent = linkFor(created.workshop.key);
-        $("createdMailed").hidden = !created.mailed;
-        if (created.mailed) $("createdMailed").textContent = `Odkaz jsme ti poslali i na ${created.workshop.email}. Kdyby nedorazil, mrkni do spamu. I tak si ho radši ulož.`;
-        $("createdSaved").checked = false;
-        $("createdGo").disabled = true;
-        showScreen("created");
-        window.XDfx?.burst(innerWidth / 2, innerHeight * .3, 120);
+        showCreated(created);
       } else {
         await showApp();
       }
@@ -1917,6 +1921,9 @@ import "./rec.js";
 
   /* keep relative times fresh */
   setInterval(() => { if (draft) renderWhen(); renderList(); }, 30000);
+
+  // the link from an e-mail pasted into a tab where the workshop is already open: only the #part changes
+  addEventListener("hashchange", () => { if (keyFrom(location.hash)) location.reload(); });
 
   /* ---------- boot ----------
      Opening the secret link (…/dilna#klic=KEY) signs in and removes the key from the address bar,

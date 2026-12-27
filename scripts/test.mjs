@@ -68,8 +68,13 @@ if (url) {
   const S = k => sets.get(k) ?? sets.set(k, new Set()).get(k);
   const zsets = new Map();
   const Z = k => zsets.get(k) ?? zsets.set(k, new Map()).get(k);
+  const strings = new Map();
   function exec([cmd, key, ...a]) {
     switch (cmd) {
+      case "SET": {                                   // SET key value NX PX ms
+        if ((strings.get(key) || 0) > Date.now()) return null;
+        strings.set(key, Date.now() + Number(a[3])); return "OK";
+      }
       case "HGET": return H(key).get(a[0]) ?? null;
       case "HSET": H(key).set(a[0], String(a[1])); return 1;
       case "HSETNX": if (H(key).has(a[0])) return 0; H(key).set(a[0], String(a[1])); return 1;
@@ -87,7 +92,7 @@ if (url) {
       case "LPUSH": lists.set(key, [String(a[0]), ...(lists.get(key) || [])]); return lists.get(key).length;
       case "LTRIM": lists.set(key, (lists.get(key) || []).slice(Number(a[0]), Number(a[1]) + 1)); return "OK";
       case "LRANGE": return (lists.get(key) || []).slice(Number(a[0]), Number(a[1]) + 1);
-      case "DEL": for (const k of [key, ...a]) { hashes.delete(k); sets.delete(k); zsets.delete(k); lists.delete(k); } return 1;
+      case "DEL": for (const k of [key, ...a]) { hashes.delete(k); sets.delete(k); zsets.delete(k); lists.delete(k); strings.delete(k); } return 1;
       default: throw new Error(`unsupported ${cmd}`);
     }
   }
@@ -147,6 +152,10 @@ if (url) {
   const subs = await vs.listSubs("g:aaa-bbb"), inbox = await vs.getInbox("h1");
   await vs.deleteSubs("g:aaa-bbb"); await vs.setDue("ccc-ddd", null);
   check(subs.length === 1 && subs[0].endpoint && inbox?.title === "T" && !(await vs.getInbox("h1")) && !(await vs.listSubs("g:aaa-bbb")).length, "Redis: odběry a schránka upozornění");
+  const m1 = await vs.claimMail("e1", 60), m2 = await vs.claimMail("e1", 60);
+  await new Promise(f => setTimeout(f, 80));
+  const m3 = await vs.claimMail("e1", 60000); await vs.releaseMail("e1"); const m4 = await vs.claimMail("e1", 60000);
+  check(m1 && !m2 && m3 && m4, "Redis: přístup e-mailem si převezme jen jeden, po chvíli nebo po chybě zase jde");
   const n1 = await vs.bumpStats("aaa-bbb", "open", "2026-01-01T00:00:00.000Z"), n2 = await vs.bumpStats("aaa-bbb", "open", "2026-01-02T00:00:00.000Z");
   const st = await vs.getStats("aaa-bbb");
   check(n1 === 1 && n2 === 2 && st.opens === 2 && st.firstOpenAt === "2026-01-01T00:00:00.000Z" && st.lastOpenAt === "2026-01-02T00:00:00.000Z", "Redis: statistiky (první/poslední)");
