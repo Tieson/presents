@@ -98,7 +98,9 @@ export async function runMail(base, sink) {
   ok(r.s === 200 && r.d.ok && sink.messages.length === n, "obnova pro neznámou adresu: stejná odpověď, nic neodejde");
   r = await anon("POST", "workshop/recover", { email: "nepatri" }); ok(r.s === 400, "obnova: neplatná adresa → 400");
   r = await anon("POST", "workshop/recover", { email: "  mail.test@EXAMPLE.com " }); m = await newMail(++n);
-  ok(r.s === 200 && keyIn(m) === key1, "obnova ztraceného odkazu (velikost písmen nevadí)");
+  ok(r.s === 200 && keyIn(m) === key1, "přístup e-mailem (velikost písmen nevadí)");
+  r = await anon("POST", "workshop/recover", { email: "mail.test@example.com" }); await wait(300);
+  ok(r.s === 200 && sink.messages.length === n, "přístup podruhé hned po sobě: stejná odpověď, další e-mail neodejde");
 
   await wait(1100);
   r = await A("PUT", "workshop", { email: "nova@example.com" }); ok(r.s === 200, "změna e-mailu");
@@ -109,6 +111,23 @@ export async function runMail(base, sink) {
 
   r = await A("POST", "workshop/rotate-key"); const key2 = r.d?.workshop?.key; m = await newMail(++n);
   ok(r.s === 200 && r.d.mailed === true && key2 !== key1 && keyIn(m) === key2, "výměna odkazu pošle nový odkaz");
+
+  // several workshops with one address → one e-mail with all the links
+  const C = client(), D = client(), many = "vice.dilen@example.com";
+  r = await C("POST", "workshop", { name: "První <b>dílna</b>", email: many }); const keyC = r.d?.workshop?.key; await newMail(++n);
+  r = await D("POST", "workshop", { name: "Druhá dílna", email: many.toUpperCase() }); const keyD = r.d?.workshop?.key; await newMail(++n);
+  r = await C("POST", "admin/gifts", { title: "Jeden" }); ok(r.s === 201, "box v první dílně");
+  await Promise.all([1, 2, 3].map(() => anon("POST", "workshop/recover", { email: many }))); m = await newMail(++n); await wait(300);
+  const all = mailText(m?.raw || "");
+  ok(sink.messages.length === n, "několik žádostí naráz → jen jeden e-mail");
+  ok(all.includes(`/dilna#klic=${keyC}`) && all.includes(`/dilna#klic=${keyD}`) && linkOk(m), "víc dílen s jednou adresou: jeden e-mail se všemi odkazy (i hned po založení)");
+  ok(/Odkazy do tvých dílen \(2\)/.test(subjectOf(m.raw)) && /1 dárek, založená \d+\. \d+\. \d{4}/.test(all) && /zatím bez dárků, založená/.test(all), "u každé dílny je počet dárků a datum založení");
+  ok(all.includes("První &lt;b&gt;dílna&lt;/b&gt;") && !/<span[^>]*>První <b>/.test(all), "název dílny je v HTML escapovaný");
+  r = await C("PUT", "workshop", { email: "" }); await wait(1100);
+  r = await anon("POST", "workshop/recover", { email: many }); m = await newMail(++n);
+  ok(keyIn(m) === keyD && !mailText(m.raw).includes(keyC), "dílna bez e-mailu se neposílá, otevře ji jen tajný odkaz");
+  r = await anon("POST", "workshop/login", { key: keyC }); ok(r.s === 200, "a ten pořád funguje");
+  await C("DELETE", "workshop"); await D("DELETE", "workshop");
 
   const B = client();
   r = await B("POST", "workshop", { name: "Bez e-mailu" }); await wait(300);

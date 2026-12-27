@@ -27,7 +27,7 @@ Přihlášení drží HttpOnly cookie `xd_ws` (rok). Bez ní vrací chráněné 
 | GET/POST | `cron` | Pošle upozornění boxům, kterým právě nastal čas odemčení. `Authorization: Bearer CRON_SECRET` nebo `?key=CRON_SECRET` (když je `CRON_SECRET` nastavený). Vrátí `{ ok, sent }`. |
 | GET | `info` | `{ mail, signupCode, push }` (`push` = veřejný VAPID klíč nebo `null`): jestli server posílá e-maily a jestli zakládání chce kód. Bez přihlášení. |
 | POST | `workshop` | Založí dílnu. Tělo `{ name?, email?, signupCode? }` (`signupCode` jen pokud je nastavený `SIGNUP_CODE`). Vrátí `{ workshop, mailed }` včetně `key` a přihlásí. `mailed` = odešel uvítací e-mail s odkazem. `400 bad_email`, `403 bad_signup_code`. |
-| POST | `workshop/recover` | `{ email }`: pošle odkaz do všech dílen s touto adresou. Odpověď je vždy `{ ok: true }`, ať adresa dílnu má, nebo ne. `400 bad_email`, `503 mail_off`. Bez přihlášení. |
+| POST | `workshop/recover` | `{ email }`: pošle jeden e-mail s odkazy do všech dílen s touto adresou, nejvýš jednou za minutu. Odpověď je vždy `{ ok: true }`, ať adresa dílnu má, nebo ne. `400 bad_email`, `503 mail_off`. Bez přihlášení. |
 | POST | `workshop/login` | `{ key }` z tajného odkazu `…/dilna#klic=KEY`. Přihlásí, vrátí `{ workshop }`. `401 bad_key`. |
 | POST | `workshop/logout` | Odhlásí toto zařízení. |
 | GET | `workshop` | `{ workshop }` |
@@ -71,7 +71,7 @@ Vyžadují přihlášenou dílnu. Cizí box nebo PDF vrací `404`, jako by neexi
 }
 ```
 
-Index e-mailů pro obnovu odkazu: `sha256("email|" + email.toLowerCase())` → seznam id dílen (soubory `emails/<hash>.json`, v Redisu hash `<prefix>emails`).
+Index e-mailů pro přístup e-mailem: `sha256("email|" + email.toLowerCase())` → seznam id dílen (soubory `emails/<hash>.json`, v Redisu hash `<prefix>emails`).
 
 Klíč šifruje AES-256-GCM s klíčem `sha256("xd-key-enc|" + APP_SECRET)`. Formát je stejný v Node i PHP.
 Přihlašovací cookie = `<id>.<exp>.<HMAC(APP_SECRET, "ws|id|keyHash[0..16]|exp")>`, takže výměna klíče zneplatní všechna starší přihlášení.

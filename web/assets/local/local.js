@@ -44,6 +44,7 @@ const storage = {
   deleteKeyOwner: hash => kv.del(`key:${hash}`),
   getEmailOwners: async hash => (await kv.get(`email:${hash}`)) || [],
   setEmailOwners: (hash, ids) => (ids.length ? kv.set(`email:${hash}`, ids) : kv.del(`email:${hash}`)),
+  async claimMail() { return false; }, async releaseMail() {},
 
   listGiftsByOwner: async owner => (await kv.list("gift:")).filter(g => g.owner === owner),
   async countGiftsByOwner(owner) { return (await this.listGiftsByOwner(owner)).length; },

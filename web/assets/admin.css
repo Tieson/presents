@@ -582,14 +582,11 @@ textarea.input { resize: vertical; min-height: 96px; }
 }
 
 /* ---------- e-mails ---------- */
-.w-link {
-  appearance: none; background: none; border: 0; cursor: pointer; align-self: center;
-  font: 400 13px/1 var(--f-body); color: var(--muted);
-  text-decoration: underline; text-underline-offset: 3px; padding: 4px;
-}
-.w-link:hover { color: var(--gold-light); }
-.w-link:focus-visible { outline: 1px solid var(--gold); outline-offset: 3px; }
-.login-msg.ok { color: var(--gold-light); }
+.w-form { display: flex; flex-direction: column; gap: 16px; }
+.w-or { margin-top: 6px; padding-top: 22px; border-top: 1px solid var(--line-gold); }
+.w-msg { margin: 0; font-size: 14px; line-height: 1.45; color: var(--gold-light); }
+.w-msg:empty { display: none; }
+.w-msg.error { color: #ffb4a8; }
 .created-mailed {
   margin: 0; padding: 10px 14px; font-size: 14px; color: var(--gold-light);
   border: 1px solid var(--line-gold); border-radius: 4px; text-align: left;
@@ -941,5 +938,6 @@ body.is-local #notifyBlock, body.is-local #regenCode { display: none; }
 .sync-lead { margin: 0; padding: 0 24px 16px; max-width: none; }
 .sync-msg { margin: 0; padding: 0 24px; font-size: 14px; color: var(--ink); }
 .sync-msg:empty { display: none; }
+.acct-block .sync-msg { padding: 0; }
 .sync-msg.error { color: #a3162b; }
 .sync-alt { padding: 12px 24px 20px; justify-content: space-between; }

@@ -4,7 +4,8 @@
  *    Keys start with `keyPrefix` (REDIS_KEY_PREFIX, default "xd:"), so the database can be shared.
  *      xd:workshops  hash  id → workshop JSON
  *      xd:keys       hash  sha256(secret key) → workshop id
- *      xd:emails     hash  sha256(e-mail) → JSON array of workshop ids (lost-link e-mails)
+ *      xd:emails     hash  sha256(e-mail) → JSON array of workshop ids (access by e-mail)
+ *      xd:mailed:<h> string, expires by itself: an access e-mail went to this address a moment ago
  *      xd:gifts      hash  code → box JSON          xd:own:<id>   set of the workshop's box codes
  *      xd:files      hash  id → PDF meta JSON       xd:ownf:<id>  set of the workshop's file ids
  *      xd:stats:<code> hash  views, opens, firstViewAt, lastViewAt, firstOpenAt, lastOpenAt
@@ -73,6 +74,8 @@ export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "p
       if (ids.length) await redis("HSET", K("emails"), hash, JSON.stringify(ids));
       else await redis("HDEL", K("emails"), hash);
     },
+    async claimMail(hash, gapMs) { return (await redis("SET", K(`mailed:${hash}`), 1, "NX", "PX", gapMs)) === "OK"; },   // only one caller wins
+    async releaseMail(hash) { await redis("DEL", K(`mailed:${hash}`)); },
 
     /* gifts */
     async listGiftsByOwner(owner) {

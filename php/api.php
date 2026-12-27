@@ -8,7 +8,7 @@
  *
  * Data: JSON files in DATA_DIR
  *   workshops/<id>.json   keys/<sha256>.json   gifts/<code>.json   files/<id>.pdf + <id>.json
- *   emails/<sha256>.json  (workshops saved with an e-mail address, for lost-link e-mails)
+ *   emails/<sha256>.json  (workshops saved with an e-mail address, for access by e-mail; <sha256>.sent = when one last went out)
  *
  * E-mails (optional): SMTP_HOST + MAIL_FROM + APP_URL in config.php, see config.sample.php.
  */
@@ -281,7 +281,20 @@ function set_email_owners(string $hash, array $ids): void {
     global $EMAILS;
     if (!safe_name($hash)) return;
     if ($ids) write_atomic("$EMAILS/$hash.json", json_encode(['ids' => array_values($ids)])); else @unlink("$EMAILS/$hash.json");
+    if (!$ids) @unlink("$EMAILS/$hash.sent");
 }
+/** True for one caller only, then not again until the gap is over (an access e-mail to this address) */
+function claim_mail(string $hash, int $gap): bool {
+    global $EMAILS;
+    $fp = safe_name($hash) ? @fopen("$EMAILS/$hash.sent", 'c+') : false;
+    if (!$fp) return false;
+    flock($fp, LOCK_EX);
+    $free = microtime(true) - (float) stream_get_contents($fp) >= $gap;
+    if ($free) { ftruncate($fp, 0); rewind($fp); fwrite($fp, sprintf('%.3F', microtime(true))); fflush($fp); }
+    flock($fp, LOCK_UN); fclose($fp);
+    return $free;
+}
+function release_mail(string $hash): void { global $EMAILS; if (safe_name($hash)) @unlink("$EMAILS/$hash.sent"); }
 
 function get_gift($code): ?array { global $GIFTS; return safe_name($code) ? with_defaults(read_json_file("$GIFTS/$code.json")) : null; }
 function put_gift(array $g): void { global $GIFTS; write_atomic("$GIFTS/{$g['code']}.json", enc($g)); }
@@ -524,29 +537,54 @@ function link_message(string $kind, string $name, string $link): array {
     $lead = [
         'welcome' => 'dílna je připravená. Tímhle odkazem se do ní dostaneš z jakéhokoli zařízení:',
         'link' => 'posíláme odkaz do tvé dílny, jak sis řekl(a):',
-        'recover' => 'někdo (nejspíš ty) požádal o odkaz do dílny s touhle e-mailovou adresou. Tady je:',
+        'recover' => 'někdo (nejspíš ty) požádal o přístup do dílny s touhle e-mailovou adresou. Tady je odkaz:',
         'rotated' => 'odkaz do dílny byl právě vyměněn za nový. Starý už neplatí. Nový je tady:',
     ][$kind];
     $foot = $kind === 'recover'
-        ? 'Pokud jsi o odkaz nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane.'
+        ? 'Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane.'
         : 'Kdo má odkaz, může dárky upravovat, tak ho nikomu nepřeposílej.';
-    $h = function (string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); };
     $text = "Ahoj,\n\n{$lead}\n\n{$link}\n\n{$foot}\n\nVeselé Vánoce\nJežíškova dílna\n";
-    $html = '<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">'
+    return [$subject, $text, link_html($name, $lead, link_rows($link, '24px 32px'), $foot)];
+}
+function esc_html(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+function link_rows(string $link, string $pad): string {
+    return '<tr><td align="center" style="padding:' . $pad . '">'
+        . '<a href="' . esc_html($link) . '" style="display:inline-block;padding:15px 26px;background:#d6b26a;color:#2a1a10;font:bold 13px/1 Arial,sans-serif;letter-spacing:3px;text-transform:uppercase;text-decoration:none;border-radius:3px">Otevřít dílnu</a>'
+        . '</td></tr>'
+        . '<tr><td style="padding:0 32px;font:12px/1.5 \'Courier New\',monospace;color:#b7b29a;word-break:break-all;text-align:center">' . esc_html($link) . '</td></tr>';
+}
+function link_html(string $heading, string $lead, string $rows, string $foot): string {
+    return '<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">'
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#05140e;padding:32px 12px"><tr><td align="center">'
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#0b241a;border:1px solid #d6b26a;font-family:Georgia,\'Times New Roman\',serif;color:#f3ead6">'
         . '<tr><td style="padding:36px 32px 8px;text-align:center">'
         . '<p style="margin:0;font:12px/1 Arial,sans-serif;letter-spacing:4px;text-transform:uppercase;color:#d6b26a">Ježíškova dílna</p>'
-        . '<h1 style="margin:14px 0 0;font-weight:normal;font-style:italic;font-size:30px;line-height:1.15;color:#f6e3ad">' . $h($name) . '</h1>'
+        . '<h1 style="margin:14px 0 0;font-weight:normal;font-style:italic;font-size:30px;line-height:1.15;color:#f6e3ad">' . esc_html($heading) . '</h1>'
         . '</td></tr>'
-        . '<tr><td style="padding:18px 32px 0;font:16px/1.55 Arial,sans-serif;color:#e8e0cc">Ahoj,<br>' . $h($lead) . '</td></tr>'
-        . '<tr><td align="center" style="padding:24px 32px">'
-        . '<a href="' . $h($link) . '" style="display:inline-block;padding:15px 26px;background:#d6b26a;color:#2a1a10;font:bold 13px/1 Arial,sans-serif;letter-spacing:3px;text-transform:uppercase;text-decoration:none;border-radius:3px">Otevřít dílnu</a>'
-        . '</td></tr>'
-        . '<tr><td style="padding:0 32px;font:12px/1.5 \'Courier New\',monospace;color:#b7b29a;word-break:break-all;text-align:center">' . $h($link) . '</td></tr>'
-        . '<tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">' . $h($foot) . '<br><br>Veselé Vánoce<br>Ježíškova dílna</td></tr>'
+        . '<tr><td style="padding:18px 32px 0;font:16px/1.55 Arial,sans-serif;color:#e8e0cc">Ahoj,<br>' . esc_html($lead) . '</td></tr>'
+        . $rows
+        . '<tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">' . esc_html($foot) . '<br><br>Veselé Vánoce<br>Ježíškova dílna</td></tr>'
         . '</table></td></tr></table></body></html>';
-    return [$subject, $text, $html];
+}
+/** Every workshop saved with the address in one message. items: [[name, link, gifts, createdAt]] */
+function access_message(array $items): array {
+    if (count($items) === 1) return link_message('recover', $items[0]['name'], $items[0]['link']);
+    $lead = 'někdo (nejspíš ty) požádal o přístup k dílnám s touhle e-mailovou adresou. Každá má svůj odkaz:';
+    $foot = 'Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane.';
+    // several workshops often share the default name, so say what tells them apart
+    $about = function (array $w): string {
+        $n = $w['gifts'];
+        $d = (new DateTime($w['createdAt']))->setTimezone(new DateTimeZone('Europe/Prague'))->format('j. n. Y');
+        return ($n ? $n . ' ' . ($n === 1 ? 'dárek' : ($n < 5 ? 'dárky' : 'dárků')) : 'zatím bez dárků') . ", založená {$d}";
+    };
+    $list = []; $rows = '';
+    foreach ($items as $w) {
+        $list[] = "{$w['name']} ({$about($w)})\n{$w['link']}";
+        $rows .= '<tr><td style="padding:28px 32px 0;text-align:center"><span style="font-style:italic;font-size:22px;line-height:1.2;color:#f6e3ad">' . esc_html($w['name']) . '</span><br>'
+            . '<span style="font:13px/1.6 Arial,sans-serif;color:#b7b29a">' . esc_html($about($w)) . '</span></td></tr>' . link_rows($w['link'], '12px 32px');
+    }
+    $text = "Ahoj,\n\n{$lead}\n\n" . implode("\n\n", $list) . "\n\n{$foot}\n\nVeselé Vánoce\nJežíškova dílna\n";
+    return ['Odkazy do tvých dílen (' . count($items) . ')', $text, link_html('Tvoje dílny', $lead, $rows, $foot)];
 }
 
 /** "=?UTF-8?B?…?=" words, split on character boundaries so no line gets too long */
@@ -675,6 +713,31 @@ function mail_link(array $w, string $kind, ?string $key = null): bool {
     $fresh = get_workshop($w['id']);
     if ($fresh) { $fresh['mailedAt'] = now_iso(); put_workshop($fresh); }
     return true;
+}
+
+/** Asked for access with just an address: one e-mail with the links to all its workshops. Never throws. */
+function mail_access(string $email): void {
+    global $MAIL, $SECRET;
+    $h = email_hash($email);
+    $mine = [];
+    foreach (get_email_owners($h) as $id) {
+        $w = get_workshop($id);
+        if (!$w || ($w['email'] ?? '') === '' || email_hash((string) $w['email']) !== $h) continue;
+        $key = decrypt_str($SECRET, $w['keyEnc'] ?? '');
+        if ($key) $mine[] = [$w, $key];
+    }
+    if (!$mine) return;
+    if (!claim_mail($h, (int) $MAIL['gap'])) return;                       // one such e-mail per address per minute
+    try {
+        $items = array_map(function (array $x) use ($MAIL): array {
+            return ['name' => (string) $x[0]['name'], 'link' => $MAIL['appUrl'] . '/dilna#klic=' . $x[1], 'gifts' => count(gifts_by_owner($x[0]['id'])), 'createdAt' => (string) $x[0]['createdAt']];
+        }, $mine);
+        usort($items, function (array $a, array $b): int { return strcmp($b['createdAt'], $a['createdAt']); });
+        send_mail((string) $mine[0][0]['email'], access_message($items));
+    } catch (Throwable $e) {
+        error_log('E-mail (access) se nepodařilo odeslat: ' . $e->getMessage());
+        release_mail($h);                  // nothing went out: let them try again right away
+    }
 }
 
 /* ---------- notifications: e-mail + Web Push (same behaviour as server/app.js, server/push.js) ---------- */
@@ -1114,16 +1177,13 @@ try {
             send_json(['workshop' => workshop_view($w, $key)]);
         }
         if (($seg[1] ?? '') === 'logout' && $method === 'POST') { sign_out(); send_json(['ok' => true]); }
-        // lost link: same answer whether or not the address has a workshop
+        // access by e-mail: same answer whether or not the address has a workshop
         if (($seg[1] ?? '') === 'recover' && $method === 'POST') {
             if (!$MAIL['enabled']) fail(503, 'mail_off', 'Posílání e-mailů tady není zapnuté.');
             $email = clean_email(body_json()['email'] ?? '');
             if (!$email) fail(400, 'bad_email', 'Napiš e-mailovou adresu, kterou máš u dílny uloženou.');
             $started = microtime(true);
-            foreach (array_slice(get_email_owners(email_hash($email)), 0, 5) as $id) {
-                $o = get_workshop($id);
-                if ($o && ($o['email'] ?? '') !== '' && email_hash((string) $o['email']) === email_hash($email)) mail_link($o, 'recover');
-            }
+            mail_access($email);
             $left = 0.7 - (microtime(true) - $started);
             if ($left > 0) usleep((int) ($left * 1e6));
             send_json(['ok' => true]);

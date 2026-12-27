@@ -5,7 +5,7 @@ zadá heslo a ve stanovený čas si dárek „rozbalí“. Dárky se balí v **J
 
 ## Co umí
 
-- **Vlastní dílna pro každého, bez registrace a hesla.** Na `/dilna` si ji kdokoli založí jedním kliknutím (název a e-mail jsou nepovinné) a dostane **tajný odkaz** `…/dilna#klic=…`. Odkaz je jediný klíč: kdo ho má, může dárky upravovat, takže jde i sdílet. V dílně se dá kdykoli zobrazit a zkopírovat, nebo vyměnit za nový (starý přestane platit a ostatní zařízení se odhlásí). Na zařízení, kde se odkaz jednou otevřel, zůstane přihlášení rok. Dílnu jde smazat i se všemi boxy a PDF.
+- **Vlastní dílna pro každého, bez registrace a hesla.** Na `/dilna` si ji kdokoli založí jedním kliknutím (název a e-mail jsou nepovinné) a dostane **tajný odkaz** `…/dilna#klic=…`. Odkaz je klíč: kdo ho má, může dárky upravovat, takže jde i sdílet. V dílně se dá kdykoli zobrazit a zkopírovat, nebo vyměnit za nový (starý přestane platit a ostatní zařízení se odhlásí). Na zařízení, kde se odkaz jednou otevřel, zůstane přihlášení rok. Dílnu jde smazat i se všemi boxy a PDF.
 - **Dárkové boxy** s vlastním názvem („Dárek pro sestřičku“). U každého jde nastavit, jestli název uvidí i příjemce.
 - **Položky** s názvem, popisem a PDF poukazem. Řadí se přetažením za úchyt, šipkami nebo klávesnicí (fokus na úchytu + ↑/↓). Příjemce je vidí vždy. Poukaz z krabice vyletí jako složený dopis se stuhou a pečetí v barvách dárku. Tažením (prstem i myší), roztažením dvou prstů nebo klepnutím se pečeť zlomí a dopis se rozloží přes celou obrazovku. Pak se ovládá jako papír: do stran se odkládají stránky, dvojklepnutím nebo dvěma prsty se přiblíží, odhozením se složí a vrátí do krabice. Tlačítka (stránky, přiblížení, tisk, stažení, zavření) jsou schovaná a ukážou se po kliknutí na poukaz. Vykresluje je pdf.js, které se načte až při otevření poukazu.
 - **Adresa** = kód ze slabik (`bekalo-mitusa`), dobře se čte i opisuje. Kód jde kdykoli vygenerovat znovu.
@@ -26,7 +26,7 @@ zadá heslo a ve stanovený čas si dárek „rozbalí“. Dárky se balí v **J
 - **Vyzkoušení bez účtu:** dílna jde otevřít i bez e-mailu. Dárky pak zůstávají jen v prohlížeči (IndexedDB, backend běží přímo ve stránce) a fungují i bez serveru. Ke sdílení je potřeba účet: po zadání e-mailu se dárky a soubory přenesou na server a na e-mail přijde odkaz pro přihlášení.
 - **Hlasový nebo video vzkaz:** tvůrce ho v dílně namluví, natočí (nejvýš 30 s, s odpočtem) nebo vloží hotový soubor. Obdarovaný si ho pustí po rozbalení.
 - **Video z rozbalování:** tvůrce o něj může požádat. Obdarovaný před rozbalením uvidí, co a proč se nahrává, sám zapne kameru, vidí náhled a vybere kameru (jde přepnout i během nahrávání). Nahrává se od rozbalení nejvýš 60 s. Video si pak přehraje a pošle ho, jen když chce. V dílně si ho tvůrce přehraje, stáhne nebo smaže.
-- **E-maily s odkazem do dílny (nepovinné, přes SMTP).** Po založení přijde odkaz e-mailem. V dílně ho jde poslat znovu a po výměně přijde nový. Kdo odkaz ztratí, nechá si ho poslat na uložený e-mail. Bez nastaveného SMTP se e-mail jen uloží a nic se neposílá.
+- **Přístup e-mailem (nepovinný, přes SMTP).** Kdo má u dílny uložený e-mail, nechá si na `/dilna` poslat přístup: přijde jeden e-mail s odkazy do všech dílen s touto adresou, u každé je počet dárků a datum založení. Dílnu bez e-mailu otevře jen její tajný odkaz. Odkaz přijde e-mailem i po založení dílny a po jeho výměně. Bez nastaveného SMTP se e-mail jen uloží, nic se neposílá a přístup e-mailem se nenabízí.
 
 ## Struktura
 
@@ -135,7 +135,7 @@ Test: `npm test` vyzkouší e-maily proti lokálnímu SMTP serveru. Pro PHP spus
 - Každá dílna vidí jen svoje boxy a PDF. Cizí box vypadá stejně jako neexistující (404).
 - Nahrávky: vzkaz i video z rozbalování se nahrávají v prohlížeči a vejdou se do limitu jednoho souboru (`MAX_UPLOAD_MB`, na Vercelu 4 MB), kvalita se podle něj nastaví sama. Kamera a mikrofon vyžadují HTTPS. Video z rozbalování přijme server jen u boxu, kde o něj tvůrce požádal, a jen od toho, kdo dárek rozbalil. Vidí ho pouze tvůrce a počítá se do místa dílny.
 - Limity na dílnu: `MAX_GIFTS` boxů (50) a `MAX_STORAGE_MB` místa na PDF (100 MB). Volitelný `SIGNUP_CODE` omezí zakládání dílen.
-- E-maily: adresa pro odkazy v e-mailu se bere jen z `APP_URL`, nikdy z hlavičky `Host`. Obnova ztraceného odkazu odpoví vždy stejně, takže nejde zjistit, které adresy mají dílnu. Jedna dílna dostane nejvýš jeden e-mail za minutu.
+- E-maily: adresa pro odkazy v e-mailu se bere jen z `APP_URL`, nikdy z hlavičky `Host`. Žádost o přístup e-mailem odpoví vždy stejně, ať adresa dílnu má, nebo ne. Na jednu adresu odejde nejvýš jeden e-mail s přístupem za minutu, i když žádosti přijdou naráz.
 - Záznam rozbalení obsahuje IP adresy, tedy osobní údaje. Hlavičce `X-Forwarded-For` server věří jen od vlastní reverzní proxy a bere z ní poslední adresu, takže ji návštěvník nepodvrhne.
 - Hesla k dárkům: PBKDF2-SHA256, 210 000 iterací. Špatný pokus server zdrží o 0,6 s.
 - Kód má 12 písmen ze 70 slabik, tedy zhruba 10¹¹ kombinací. Dárek bez hesla je chráněný jen tímhle kódem.

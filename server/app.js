@@ -3,7 +3,7 @@ import {
   safeEqual, randomId, generateCode, normalizeCode, hmac,
   generateKey, isKeyShaped, sha256hex, encrypt, decrypt
 } from "./security.js";
-import { linkMessage, giftMessage, PUSH_TEXT } from "./mail.js";
+import { linkMessage, accessMessage, giftMessage, PUSH_TEXT } from "./mail.js";
 import { cleanEndpoint } from "./push.js";
 
 const WS_COOKIE = "xd_ws";
@@ -302,6 +302,24 @@ export function createApp({
     const fresh = await storage.getWorkshop(w.id);
     if (fresh) await storage.putWorkshop({ ...fresh, mailedAt: new Date().toISOString() });
     return true;
+  }
+
+  /** Asked for access with just an address: one e-mail with the links to all its workshops. Never throws. */
+  async function mailAccess(email) {
+    const h = emailHash(email);
+    const all = await Promise.all((await storage.getEmailOwners(h)).map(id => storage.getWorkshop(id)));
+    const mine = all.filter(w => w?.email && emailHash(w.email) === h).map(w => ({ w, key: decrypt(SECRET, w.keyEnc) })).filter(x => x.key);
+    if (!mine.length) return;
+    if (!(await storage.claimMail(h, MAIL_GAP))) return;                   // one such e-mail per address per minute
+    try {
+      const items = await Promise.all(mine.map(async ({ w, key }) => (
+        { name: w.name, link: mailer.linkFor(key), gifts: await storage.countGiftsByOwner(w.id), createdAt: w.createdAt })));
+      items.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      await mailer.send({ to: mine[0].w.email, ...accessMessage(items) });
+    } catch (err) {
+      log.error?.(`E-mail (access) se nepodařilo odeslat: ${err.message}`);
+      await storage.releaseMail(h);        // nothing went out: let them try again right away
+    }
   }
 
   /* ----- who looked: page views and unwraps (the creator's own visits don't count) ----- */
@@ -687,17 +705,14 @@ export function createApp({
         return json({ workshop: await workshopView(w, key) }, 200, signIn(req, w));
       }
       if (seg[1] === "logout" && method === "POST") return json({ ok: true }, 200, signOut(req));
-      // lost link: e-mail it to every workshop saved with this address. The answer is always
+      // access by e-mail: links to all workshops saved with this address. The answer is always
       // the same, so nobody can find out which addresses have a workshop.
       if (seg[1] === "recover" && method === "POST") {
         if (!mailer.enabled) return fail(503, "mail_off", "Posílání e-mailů tady není zapnuté.");
         const email = cleanEmail((await readJson(req)).email);
         if (!email) return fail(400, "bad_email", "Napiš e-mailovou adresu, kterou máš u dílny uloženou.");
         const started = Date.now();
-        for (const id of (await storage.getEmailOwners(emailHash(email))).slice(0, 5)) {
-          const w = await storage.getWorkshop(id);
-          if (w?.email && emailHash(w.email) === emailHash(email)) await mailLink(w, "recover");
-        }
+        await mailAccess(email);
         await sleep(Math.max(0, 700 - (Date.now() - started)));
         return json({ ok: true });
       }
