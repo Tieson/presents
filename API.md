@@ -107,7 +107,7 @@ Přihlašovací cookie = `<id>.<exp>.<HMAC(APP_SECRET, "ws|id|keyHash[0..16]|exp
 - `patternColor` ∈ white, cream, gold, silver, bronze, red, green, navy, brown, black, nebo `null` = výchozí barva papíru
 - `patternOpacity` = 5–90 (%), nebo `null` = výchozí výraznost papíru
 - `ribbon` ∈ gold, silver, copper, red, burgundy, pink, green, navy, white, black · `ribbonStyle` ∈ cross, single, none
-- `bow` ∈ classic, double, rosette, small, none · `deco` ∈ none, holly, pine, candy, bauble, star, bells, orange · `seal` = 0–2 znaky
+- `bow` ∈ classic, double, rosette, small, simple, none · `deco` ∈ none, holly, pine, candy, bauble, star, bells, orange · `seal` = 0–2 znaky
 
 `theme` ∈ christmas, birthday, wedding, general (výchozí christmas). Dílna má `theme` taky: poslední zvolenou příležitost, `PUT workshop { theme }`. A `notifyOpen` (e-mail tvůrci při prvním rozbalení, výchozí `true`).
 `recipientEmail`: komu v čas odemčení přijde e-mail; `notifiedAt`: kdy odešel (při novém budoucím čase se vynuluje).

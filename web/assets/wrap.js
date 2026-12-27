@@ -85,6 +85,7 @@
     double:  { name: "Dvojitá" },
     rosette: { name: "Růžice" },
     small:   { name: "Malá" },
+    simple:  { name: "Jednoduchá" },
     none:    { name: "Bez mašle" }
   };
   const DECOS = {
