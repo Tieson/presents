@@ -24,16 +24,16 @@
       controls: `
         <div class="vv-wait" role="status"><span class="spinner" aria-hidden="true"></span><span class="visually-hidden">Otevírám poukaz…</span></div>
         <p class="vv-count" aria-live="polite" hidden></p>
-        <button type="button" class="kv-btn vv-gold vv-prev" aria-label="Předchozí stránka" title="Předchozí stránka" hidden>${icon("M14.5 5.5L8 12l6.5 6.5")}</button>
-        <button type="button" class="kv-btn vv-gold vv-next" aria-label="Další stránka" title="Další stránka" hidden>${icon("M9.5 5.5L16 12l-6.5 6.5")}</button>
+        <button type="button" class="kv-btn vv-prev" aria-label="Předchozí stránka" title="Předchozí stránka" hidden>${icon("M14.5 5.5L8 12l6.5 6.5")}</button>
+        <button type="button" class="kv-btn vv-next" aria-label="Další stránka" title="Další stránka" hidden>${icon("M9.5 5.5L16 12l-6.5 6.5")}</button>
         <div class="vv-tools">
           <div class="vv-group">
-            <button type="button" class="kv-btn vv-gold" data-do="out" aria-label="Oddálit" title="Oddálit">${icon(ICONS.out)}</button>
-            <button type="button" class="kv-btn vv-gold" data-do="in" aria-label="Přiblížit" title="Přiblížit">${icon(ICONS.in)}</button>
+            <button type="button" class="kv-btn" data-do="out" aria-label="Oddálit" title="Oddálit">${icon(ICONS.out)}</button>
+            <button type="button" class="kv-btn" data-do="in" aria-label="Přiblížit" title="Přiblížit">${icon(ICONS.in)}</button>
           </div>
           <div class="vv-group">
-            <button type="button" class="kv-btn vv-gold" data-do="print" aria-label="Vytisknout" title="Vytisknout">${icon("M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z")}</button>
-            <a class="kv-btn vv-gold" href="api/${esc(path)}&amp;dl=1" aria-label="Stáhnout PDF" title="Stáhnout PDF">${icon(ICONS.save)}</a>
+            <button type="button" class="kv-btn" data-do="print" aria-label="Vytisknout" title="Vytisknout">${icon("M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z")}</button>
+            <a class="kv-btn" href="api/${esc(path)}&amp;dl=1" aria-label="Stáhnout PDF" title="Stáhnout PDF">${icon(ICONS.save)}</a>
           </div>
         </div>`,
 
