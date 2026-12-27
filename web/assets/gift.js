@@ -3,6 +3,7 @@ import "./wrap.js";
 import "./fx.js";
 import "./themes.js";
 import "./rec.js";
+import "./keepsake.js";
 
 /* Screen height for the one-screen layout.
    Pinned to the real window height on load and on rotation / browser-bar changes.
@@ -466,11 +467,11 @@ import "./rec.js";
     const style = `animation-delay:${delay}s;--ratio:${ratio}`;
     return p.frame === "postcard"
       ? `<figure class="keepsake postcard" style="${style}">
-          <a class="pc-img" href="${src}" target="_blank" rel="noopener" aria-label="Otevřít pohled v plné velikosti"><img src="${src}" alt="${esc(p.caption || "Pohled")}"></a>
+          <button type="button" class="keepsake-open pc-img" aria-haspopup="dialog" aria-label="Prohlédnout pohled zblízka"><img src="${src}" alt="${esc(p.caption || "Pohled")}"></button>
           <div class="pc-back"><span class="pc-stamp" aria-hidden="true">✦</span>${cap || `<figcaption class="pc-empty">${esc(T.postcard)}</figcaption>`}</div>
         </figure>`
       : `<figure class="keepsake polaroid" style="${style}">
-          <a href="${src}" target="_blank" rel="noopener" aria-label="Otevřít fotku v plné velikosti"><img src="${src}" alt="${esc(p.caption || "Fotka")}"></a>
+          <button type="button" class="keepsake-open" aria-haspopup="dialog" aria-label="Prohlédnout fotku zblízka"><img src="${src}" alt="${esc(p.caption || "Fotka")}"></button>
           ${cap}
         </figure>`;
   }
@@ -552,6 +553,8 @@ import "./rec.js";
       ${done && !opened.preview ? ctaHtml() : ""}`;
     $("rewrap").addEventListener("click", rewrap);
     wireClip();
+    const keepsake = reveal.querySelector(".keepsake");
+    keepsake?.addEventListener("click", () => window.XDkeepsake.open(keepsake, g.photo, T.postcard));
     if (done && !opened.preview) wireCta();
   }
 
