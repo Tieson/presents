@@ -3,6 +3,9 @@ import "./wrap.js";
 import "./fx.js";
 import "./themes.js";
 import "./rec.js";
+import "./viewer.js";
+import "./keepsake.js";
+import "./voucher.js";
 
 /* Screen height for the one-screen layout.
    Pinned to the real window height on load and on rotation / browser-bar changes.
@@ -444,18 +447,27 @@ import "./rec.js";
   const revealed = () => Math.min(total(), Math.max(0, Number(store(key("n"))) || 0));
   const toTop = (smooth = true) => scrollTo({ top: 0, behavior: smooth && !reduce ? "smooth" : "auto" });
 
-  function fileUrl(it, dl) {
+  /** address below api/ */
+  function filePath(it) {
     const g = opened.g;
-    return `api/gifts/${encodeURIComponent(g.code)}/items/${encodeURIComponent(it.id)}/file?t=${encodeURIComponent(opened.token)}${dl ? "&dl=1" : ""}`;
+    return `gifts/${encodeURIComponent(g.code)}/items/${encodeURIComponent(it.id)}/file?t=${encodeURIComponent(opened.token)}`;
   }
   function fileActions(it) {
     if (!it.file) return "";
     return `<span class="actions">
-      <a class="btn small gold" href="${fileUrl(it, false)}" target="_blank" rel="noopener">Otevřít poukaz</a>
-      <a class="btn small ghost" href="${fileUrl(it, true)}">Stáhnout PDF</a>
+      <button type="button" class="btn small gold" data-voucher="${esc(it.id)}" aria-haspopup="dialog">Otevřít poukaz</button>
+      <a class="btn small ghost" href="api/${filePath(it)}&dl=1">Stáhnout PDF</a>
       <span class="file-meta">${esc(formatSize(it.file.size))}</span>
     </span>`;
   }
+  document.addEventListener("click", e => {
+    const btn = e.target.closest("[data-voucher]"), it = btn && opened?.g.items.find(i => i.id === btn.dataset.voucher);
+    if (!it?.file) return;
+    const a = W.normalize(opened.g.appearance);
+    window.XDvoucher.open(btn, filePath(it), it.name || "Překvapení", { id: it.id, vars: W.vars(a), seal: a.seal, ribbon: a.ribbonStyle !== "none" });
+  });
+  // the PDF engine is big: fetch it as soon as a finger or the mouse is on the button
+  for (const type of ["pointerover", "focusin"]) document.addEventListener(type, e => { if (e.target.closest?.("[data-voucher]")) window.XDvoucher.warm(); });
   /* the photo / postcard inside the box */
   function photoHtml(g, delay) {
     const p = g.photo;
@@ -466,11 +478,11 @@ import "./rec.js";
     const style = `animation-delay:${delay}s;--ratio:${ratio}`;
     return p.frame === "postcard"
       ? `<figure class="keepsake postcard" style="${style}">
-          <a class="pc-img" href="${src}" target="_blank" rel="noopener" aria-label="Otevřít pohled v plné velikosti"><img src="${src}" alt="${esc(p.caption || "Pohled")}"></a>
+          <button type="button" class="keepsake-open pc-img" aria-haspopup="dialog" aria-label="Prohlédnout pohled zblízka"><img src="${src}" alt="${esc(p.caption || "Pohled")}"></button>
           <div class="pc-back"><span class="pc-stamp" aria-hidden="true">✦</span>${cap || `<figcaption class="pc-empty">${esc(T.postcard)}</figcaption>`}</div>
         </figure>`
       : `<figure class="keepsake polaroid" style="${style}">
-          <a href="${src}" target="_blank" rel="noopener" aria-label="Otevřít fotku v plné velikosti"><img src="${src}" alt="${esc(p.caption || "Fotka")}"></a>
+          <button type="button" class="keepsake-open" aria-haspopup="dialog" aria-label="Prohlédnout fotku zblízka"><img src="${src}" alt="${esc(p.caption || "Fotka")}"></button>
           ${cap}
         </figure>`;
   }
@@ -552,6 +564,8 @@ import "./rec.js";
       ${done && !opened.preview ? ctaHtml() : ""}`;
     $("rewrap").addEventListener("click", rewrap);
     wireClip();
+    const keepsake = reveal.querySelector(".keepsake");
+    keepsake?.addEventListener("click", () => window.XDkeepsake.open(keepsake, g.photo, T.postcard));
     if (done && !opened.preview) wireCta();
   }
 
@@ -905,6 +919,7 @@ import "./rec.js";
 
   function rewrap() {
     store(key("n"), null); store(key("m"), null);
+    window.XDvoucher.reseal();
     resetView(); showOpen();
     toTop();
   }

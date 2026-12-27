@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
-import { resolve } from "node:path";
+import fs from "node:fs";
+import { join, resolve } from "node:path";
 
 const web = resolve(import.meta.dirname, "web");
 
@@ -65,11 +66,35 @@ function browserBackend() {
   };
 }
 
+/**
+ * Files pdf.js fetches when a voucher needs them: fonts the PDF doesn't carry, decoders of rarer image formats.
+ * They go to assets/pdfjs-<version>/ (that folder is cached for a year, so the version belongs in the name).
+ */
+function pdfFiles() {
+  const dir = resolve(import.meta.dirname, "node_modules/pdfjs-dist");
+  const base = `assets/pdfjs-${JSON.parse(fs.readFileSync(join(dir, "package.json"), "utf8")).version}/`;
+  const files = ["standard_fonts", "wasm", "iccs"].flatMap(d => fs.readdirSync(join(dir, d)).map(f => `${d}/${f}`));
+  return {
+    name: "xd-pdf-files",
+    config: () => ({ define: { __PDFJS_FILES__: JSON.stringify(base) } }),
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const f = files.find(f => req.url.split("?")[0] === `/${base}${f}`);
+        if (f) fs.createReadStream(join(dir, f)).pipe(res); else next();
+      });
+    },
+    generateBundle() {
+      for (const f of files) this.emitFile({ type: "asset", fileName: base + f, source: fs.readFileSync(join(dir, f)) });
+    }
+  };
+}
+
 export default defineConfig({
   root: web,
   base: "./",                 // relative asset URLs → works in a sub-folder on PHP hosting too
   appType: "mpa",
-  plugins: [devApi(), sharePreview(), browserBackend()],
+  plugins: [devApi(), sharePreview(), browserBackend(), pdfFiles()],
+  worker: { format: "es" },
   build: {
     outDir: resolve(import.meta.dirname, process.env.XD_OUT || "dist"),
     emptyOutDir: true,

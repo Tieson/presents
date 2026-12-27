@@ -8,12 +8,14 @@ import path from "node:path";
  *   data/emails/<sha256>.json    { ids } – workshops saved with an e-mail address (lost-link e-mails)
  *   data/gifts/<code>.json       box (has `owner` = workshop id)
  *   data/stats/<code>.json       views / unwraps of a box (kept apart, so a visit never overwrites an edit)
+ *   data/opens/<code>.jsonl      log of unwraps, one per line (time, IP, browser), the newest OPENS_KEPT
  *   data/due/<code>              unlock time (ms) of a box that still has to notify when it unlocks
  *   data/subs/<scope>.json       push subscriptions (scope g-<code> | w-<workshop id>)
  *   data/inbox/<sha256>.json     last notification text for a subscription's service worker
  *   data/files/<id>.pdf + .json  uploaded file + meta (has `owner`; `type` says PDF or image,
  *                                the .pdf name is kept for every file so older data still works)
  */
+const OPENS_KEPT = 200;
 const EMPTY_STATS = { views: 0, opens: 0, firstViewAt: null, lastViewAt: null, firstOpenAt: null, lastOpenAt: null };
 
 export function fsStorage(dataDir) {
@@ -24,6 +26,7 @@ export function fsStorage(dataDir) {
     keys: path.join(dataDir, "keys"),
     emails: path.join(dataDir, "emails"),
     stats: path.join(dataDir, "stats"),
+    opens: path.join(dataDir, "opens"),
     due: path.join(dataDir, "due"),
     subs: path.join(dataDir, "subs"),
     inbox: path.join(dataDir, "inbox")
@@ -76,6 +79,7 @@ export function fsStorage(dataDir) {
       if (!safe(code)) return;
       await fs.rm(path.join(dirs.gifts, `${code}.json`), { force: true });
       await fs.rm(path.join(dirs.stats, `${code}.json`), { force: true });
+      await fs.rm(path.join(dirs.opens, `${code}.jsonl`), { force: true });
     },
 
     /* notifications */
@@ -134,6 +138,23 @@ export function fsStorage(dataDir) {
     },
     async getStats(code) { await ready; return { ...EMPTY_STATS, ...(safe(code) ? await readJson(path.join(dirs.stats, `${code}.json`)) : null) }; },
     async getStatsMany(codes) { return Promise.all(codes.map(c => this.getStats(c))); },
+
+    async addOpen(code, entry) {
+      await ready;
+      if (!safe(code)) return;
+      const file = path.join(dirs.opens, `${code}.jsonl`);
+      await fs.appendFile(file, `${JSON.stringify(entry)}\n`);
+      if ((await fs.stat(file)).size > OPENS_KEPT * 1500) {                       // now and then cut off the oldest
+        const lines = (await fs.readFile(file, "utf8")).trimEnd().split("\n");
+        await writeAtomic(file, `${lines.slice(-OPENS_KEPT).join("\n")}\n`);
+      }
+    },
+    async listOpens(code) {
+      await ready;
+      if (!safe(code)) return [];
+      const text = await fs.readFile(path.join(dirs.opens, `${code}.jsonl`), "utf8").catch(() => "");
+      return text.split("\n").filter(Boolean).slice(-OPENS_KEPT).reverse().flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
+    },
 
     /* files */
     async saveFile(meta, buf) {

@@ -66,6 +66,8 @@ const storage = {
   getStats: async code => ({ ...EMPTY_STATS, ...(await kv.get(`stats:${code}`)) }),
   async getStatsMany(codes) { return Promise.all(codes.map(c => this.getStats(c))); },
 
+  async addOpen() {}, async listOpens() { return []; },         // only the creator ever opens these
+
   async saveFile(meta, buf) {
     await tx("blobs", "readwrite", s => s.put(new Blob([buf], { type: meta.type || "application/pdf" }), meta.id));
     await kv.set(`file:${meta.id}`, meta);

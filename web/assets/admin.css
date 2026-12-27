@@ -793,6 +793,28 @@ textarea.input { resize: vertical; min-height: 96px; }
 .stat svg { width: 16px; height: 16px; flex: none; }
 .stat.ok { background: var(--ok-soft); border-color: rgba(47,122,82,.3); color: var(--ok); }
 .stat.ok b { color: var(--ok); }
+.opens { margin: -4px 0 18px; }
+.opens > summary {
+  display: inline-flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; padding: 6px 2px;
+  font-size: 14px; color: var(--ink-soft);
+}
+.opens > summary::-webkit-details-marker { display: none; }
+.opens > summary::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .2s; }
+.opens[open] > summary::after { transform: rotate(45deg) translate(-2px, -1px); }
+.opens > summary:hover { color: var(--ink); }
+.opens > summary:focus-visible { outline: 2px solid var(--burgundy); outline-offset: 2px; border-radius: 3px; }
+.opens ol { list-style: none; margin: 6px 0 0; padding: 0; max-height: 420px; overflow: auto; border: 1px solid var(--line-ink); border-radius: 8px; background: rgba(42,26,16,.03); }
+.opens li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 12px 14px; font-size: 14px; }
+.opens li + li { border-top: 1px solid var(--line-ink); }
+.opens time { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.opens li b { font-weight: 500; color: var(--ink); }
+.opens .again { font-size: 12px; color: var(--ink-soft); font-style: italic; }
+.opens dl { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 4px 0 0; }
+.opens dl div { display: flex; gap: 6px; }
+.opens dt { color: var(--ink-soft); }
+.opens dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.opens .ua { flex: 1 0 100%; margin: 4px 0 0; font-size: 11px; line-height: 1.45; color: var(--ink-soft); overflow-wrap: anywhere; }
+.opens > div > .hint { margin: 8px 2px 0; }
 .ring-row { display: flex; align-items: center; gap: 14px 18px; flex-wrap: wrap; margin-top: 4px; }
 .ring-row .hint { flex: 1 1 260px; margin: 0; }
 .ring-btn {

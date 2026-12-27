@@ -52,7 +52,7 @@ export const PATTERNS = ["plain", "stripes", "dots", "tartan", "stars", "snow", 
 export const INKS = ["white", "cream", "gold", "silver", "bronze", "red", "green", "navy", "brown", "black", "paper", "pink", "sky", "mint", "lilac"];
 export const RIBBONS = ["gold", "silver", "copper", "red", "burgundy", "pink", "green", "navy", "white", "black"];
 export const RIBBON_STYLES = ["cross", "single", "none"];
-export const BOWS = ["classic", "double", "rosette", "small", "none"];
+export const BOWS = ["classic", "double", "rosette", "small", "simple", "none"];
 export const DECOS = ["none", "holly", "pine", "candy", "bauble", "star", "bells", "orange", "tag", "balloons", "candle", "partyhat", "rings", "rose", "heart"];
 export const PHOTO_FRAMES = ["polaroid", "postcard"];
 export const REVEALS = ["all", "sequential", "choice"];
@@ -320,6 +320,20 @@ export function createApp({
     }
   }
 
+  /** The log of unwraps: when, from where and with what. For the creator only, see GET admin/gifts/<code>/opens */
+  async function logOpen(g, req, visitor, via) {
+    const line = (v, max) => String(v || "").replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, max);
+    const entry = {
+      at: new Date().toISOString(),
+      ip: line(visitor.ip, 45),
+      place: line(visitor.place, 80),                                             // rough, only where the hosting tells it
+      ua: line(req.headers.get("user-agent"), 400),
+      lang: line((req.headers.get("accept-language") || "").split(/[,;]/)[0], 20),
+      via                                                                          // "password" | "token" (this browser unwrapped it before) | "none"
+    };
+    try { await storage.addOpen(g.code, entry); } catch (err) { log.error?.(`Záznam rozbalení: ${err.message}`); }
+  }
+
   /* ----- notifications: e-mail + Web Push ----- */
   /** Sends a system notification to every browser subscribed to `scope`; returns how many got it */
   async function pushAll(scope, msg) {
@@ -474,7 +488,7 @@ export function createApp({
     if (freed) await adjustUsage(w, -freed);
   }
 
-  async function route(req, path) {
+  async function route(req, path, visitor) {
     const method = req.method.toUpperCase();
     const seg = path.split("/").filter(Boolean).map(decodeURIComponent);
 
@@ -517,6 +531,7 @@ export function createApp({
       if (seg.length === 3 && seg[2] === "open" && method === "POST") {
         const body = await readJson(req);
         const preview = body.preview === true && await isOwner();
+        let via = "none";
         if (body.preview === true && !preview) return fail(403, "not_owner", "Náhled může zobrazit jen autor dárku přihlášený ve své dílně.");
         if (!preview) {
           const viaToken = typeof body.token === "string" && checkToken(SECRET, giftScope(g), body.token);
@@ -524,11 +539,12 @@ export function createApp({
             await sleep(600);
             return fail(401, "bad_password", "Tohle heslo dárek neotevře.");
           }
+          via = viaToken ? "token" : g.passwordHash ? "password" : "none";
           if (isLocked(g)) {
             return fail(423, "locked", "Dárek ještě nejde rozbalit.", { openAt: g.openAt, serverNow: new Date().toISOString() });
           }
         }
-        if (!preview && !(await isOwner())) await track(g, "open");
+        if (!preview && !(await isOwner())) { await logOpen(g, req, visitor, via); await track(g, "open"); }
         // a preview hands out no token: it would let the creator's browser skip the password later
         return json({ gift: publicGift(g), token: preview ? null : signToken(SECRET, giftScope(g), GIFT_TTL), preview });
       }
@@ -869,6 +885,9 @@ export function createApp({
           return json({ ...adminView(saved), stats: await storage.getStats(g.code) });
         }
 
+        // who unwrapped it, newest first
+        if (seg.length === 4 && seg[3] === "opens" && method === "GET") return json({ opens: await storage.listOpens(g.code) });
+
         // "Zazvonit zvonečkem": nudge the recipient now (e-mail, system notification, and the open page rings)
         if (seg.length === 4 && seg[3] === "ring" && method === "POST") {
           if (g.ringAt && Date.now() - Date.parse(g.ringAt) < ringGapMs) {
@@ -935,10 +954,10 @@ export function createApp({
     return fail(404, "not_found", "Neznámá cesta.");
   }
 
-  /** Web-standard handler. `path` is the part after /api/ */
-  async function handle(req, path) {
+  /** Web-standard handler. `path` is the part after /api/, `visitor` = { ip, place } as the server around it knows them */
+  async function handle(req, path, visitor = {}) {
     try {
-      return await route(req, path);
+      return await route(req, path, visitor);
     } catch (err) {
       console.error(err);
       return fail(500, "server_error", "Na serveru se něco pokazilo. Zkus to prosím znovu.");

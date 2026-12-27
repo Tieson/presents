@@ -442,7 +442,7 @@ h1 em { display: block; font-style: italic; font-weight: 500; font-size: 1.3em; 
 
 /* ---------- the photo / postcard in the box ---------- */
 .keepsake {
-  margin: 6px 0 4px; opacity: 0;
+  margin: 6px 0 4px; cursor: zoom-in; opacity: 0;
   animation: keepsakeIn .9s cubic-bezier(.2,.8,.25,1) forwards;
   filter: drop-shadow(0 18px 22px rgba(0,0,0,.45)) drop-shadow(0 3px 5px rgba(0,0,0,.3));
 }
@@ -450,7 +450,6 @@ h1 em { display: block; font-style: italic; font-weight: 500; font-size: 1.3em; 
   from { opacity: 0; transform: translateY(26px) rotate(var(--r0, -8deg)) scale(.92); }
   to   { opacity: 1; transform: rotate(var(--r1, -2.2deg)); }
 }
-.keepsake a { display: block; }
 .keepsake img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 .keepsake.polaroid {
@@ -459,7 +458,7 @@ h1 em { display: block; font-style: italic; font-weight: 500; font-size: 1.3em; 
   padding: 12px 12px 0;
   background: linear-gradient(180deg, #fffdf8, #f3eee2);
 }
-.keepsake.polaroid a { aspect-ratio: var(--ratio, 4 / 3); max-height: 340px; background: #1a1a1a; overflow: hidden; }
+.keepsake.polaroid .keepsake-open { aspect-ratio: var(--ratio, 4 / 3); max-height: 340px; background: #1a1a1a; overflow: hidden; }
 .keepsake.polaroid figcaption, .keepsake.polaroid::after {
   display: block; min-height: 54px; padding: 12px 6px 14px;
   font-family: var(--f-display); font-style: italic; font-size: 19px; line-height: 1.2;

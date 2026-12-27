@@ -1,4 +1,5 @@
 import "./common.js";
+import "./ua.js";
 import "./wrap.js";
 import "./fx.js";
 import "./themes.js";
@@ -772,6 +773,7 @@ import "./rec.js";
     $("fRecipientEmail").value = draft.recipientEmail;
     renderOccasion();
     renderStats();
+    renderOpens();
     renderLook();
     photoUpload = null;
     renderPhoto();
@@ -1032,6 +1034,40 @@ import "./rec.js";
     if (cur.notifiedAt) parts.push(`<span class="stat">✉ Upozornění odešlo ${esc(formatShort(cur.notifiedAt))}</span>`);
     $("statsLine").innerHTML = parts.join("");
   }
+
+  /* the log of unwraps: loaded when the creator opens it */
+  function renderOpens() {
+    $("opensBox").hidden = !cur.stats?.opens;
+    $("opensBox").open = false;
+    $("opensList").innerHTML = "";
+  }
+  const nameOf = (type, code) => { try { return new Intl.DisplayNames(["cs"], { type }).of(code) || code; } catch { return code; } };
+  $("opensBox").addEventListener("toggle", async () => {
+    if (!$("opensBox").open || $("opensList").childElementCount) return;
+    const code = cur.code, list = $("opensList");
+    list.innerHTML = `<p class="hint">Načítám…</p>`;
+    let rows;
+    try { rows = (await api(`admin/gifts/${encodeURIComponent(code)}/opens`)).opens; }
+    catch (err) { list.innerHTML = ""; $("opensBox").open = false; if (err.status !== 401) toast(err.message, true); return; }
+    if (cur?.code !== code) return;
+    const older = Math.max(0, (cur.stats?.opens || 0) - rows.length);
+    list.innerHTML = `<ol>${rows.map(o => {
+      const d = window.XDua.describe(o.ua);
+      const facts = [
+        ["IP adresa", o.ip && `<span class="mono">${esc(o.ip)}</span>`],
+        ["Místo", esc((o.place || "").replace(/\b[A-Z]{2}$/, c => nameOf("region", c)))],
+        ["Systém", esc(d.os)],
+        ["Jazyk", esc(o.lang ? nameOf("language", o.lang) : "")]
+      ].filter(f => f[1]);
+      return `<li>
+        <time datetime="${esc(o.at)}">${esc(formatWithYear(o.at))}</time>
+        <b>${esc(d.device)} · ${esc(d.browser)}</b>
+        ${o.via === "token" ? `<span class="again">znovu ve stejném prohlížeči</span>` : ""}
+        <dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+        ${o.ua ? `<p class="ua mono">${esc(o.ua)}</p>` : ""}
+      </li>`;
+    }).join("")}</ol>${older ? `<p class="hint">${rows.length ? "Starší" : "Dřívější"} rozbalení bez podrobností: ${older}</p>` : ""}`;
+  });
 
   /* "Zazvonit zvonečkem" */
   $("ringBtn").addEventListener("click", () => busy($("ringBtn"), async () => {

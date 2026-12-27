@@ -137,7 +137,7 @@ const PATTERNS = ['plain', 'stripes', 'dots', 'tartan', 'stars', 'snow', 'trees'
 const INKS = ['white', 'cream', 'gold', 'silver', 'bronze', 'red', 'green', 'navy', 'brown', 'black', 'paper', 'pink', 'sky', 'mint', 'lilac'];
 const RIBBONS = ['gold', 'silver', 'copper', 'red', 'burgundy', 'pink', 'green', 'navy', 'white', 'black'];
 const RIBBON_STYLES = ['cross', 'single', 'none'];
-const BOWS = ['classic', 'double', 'rosette', 'small', 'none'];
+const BOWS = ['classic', 'double', 'rosette', 'small', 'simple', 'none'];
 const DECOS = ['none', 'holly', 'pine', 'candy', 'bauble', 'star', 'bells', 'orange', 'tag', 'balloons', 'candle', 'partyhat', 'rings', 'rose', 'heart'];
 const PHOTO_FRAMES = ['polaroid', 'postcard'];
 const REVEALS = ['all', 'sequential', 'choice'];
@@ -245,10 +245,11 @@ $WORKSHOPS = $DATA_DIR . '/workshops';
 $KEYS = $DATA_DIR . '/keys';
 $EMAILS = $DATA_DIR . '/emails';
 $STATS = $DATA_DIR . '/stats';
+$OPENS = $DATA_DIR . '/opens';
 $DUE = $DATA_DIR . '/due';
 $SUBS = $DATA_DIR . '/subs';
 $INBOX = $DATA_DIR . '/inbox';
-foreach ([$GIFTS, $FILES, $WORKSHOPS, $KEYS, $EMAILS, $STATS, $DUE, $SUBS, $INBOX] as $d) if (!is_dir($d)) @mkdir($d, 0775, true);
+foreach ([$GIFTS, $FILES, $WORKSHOPS, $KEYS, $EMAILS, $STATS, $OPENS, $DUE, $SUBS, $INBOX] as $d) if (!is_dir($d)) @mkdir($d, 0775, true);
 if (!is_file($DATA_DIR . '/.htaccess')) @file_put_contents($DATA_DIR . '/.htaccess', "Require all denied\nDeny from all\n");
 
 function safe_name($s): bool { return is_string($s) && (bool) preg_match('/^[\w-]+$/', $s); }
@@ -284,7 +285,7 @@ function set_email_owners(string $hash, array $ids): void {
 
 function get_gift($code): ?array { global $GIFTS; return safe_name($code) ? with_defaults(read_json_file("$GIFTS/$code.json")) : null; }
 function put_gift(array $g): void { global $GIFTS; write_atomic("$GIFTS/{$g['code']}.json", enc($g)); }
-function delete_gift(string $code): void { global $GIFTS, $STATS; if (safe_name($code)) { @unlink("$GIFTS/$code.json"); @unlink("$STATS/$code.json"); } }
+function delete_gift(string $code): void { global $GIFTS, $STATS, $OPENS; if (safe_name($code)) { @unlink("$GIFTS/$code.json"); @unlink("$STATS/$code.json"); @unlink("$OPENS/$code.jsonl"); } }
 
 /* views / unwraps of a box, kept apart so a visit never overwrites the creator's edit */
 const EMPTY_STATS = ['views' => 0, 'opens' => 0, 'firstViewAt' => null, 'lastViewAt' => null, 'firstOpenAt' => null, 'lastOpenAt' => null];
@@ -305,6 +306,44 @@ function bump_stats(string $code, string $kind): int {
     write_atomic("$STATS/$code.json", json_encode($s));
     if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink("$STATS/$code.lock"); }
     return $kind === 'open' ? $s['opens'] : $s['views'];   // the new count (1 = the very first)
+}
+
+/* the log of unwraps: when, from where and with what; one JSON per line, the newest OPENS_KEPT */
+const OPENS_KEPT = 200;
+/** The visitor's address. X-Forwarded-For is believed only from our own proxy, and only the last address (the one the proxy added). */
+function client_ip(): string {
+    $clean = function ($ip) { return preg_replace(['/^::ffff:(?=\d+\.)/i', '/%.*$/'], '', trim((string) $ip)); };
+    $peer = $clean($_SERVER['REMOTE_ADDR'] ?? '');
+    $hops = explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''));
+    $last = $clean(end($hops));
+    $public = filter_var($peer, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+    return $last !== '' && !$public ? $last : $peer;
+}
+/** $via: "password" | "token" (this browser unwrapped it before) | "none" */
+function log_open(string $code, string $via): void {
+    global $OPENS;
+    if (!safe_name($code)) return;
+    $line = function ($v, int $max) { return mb_substr(trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', mb_convert_encoding((string) $v, 'UTF-8', 'UTF-8'))), 0, $max, 'UTF-8'); };
+    $entry = json_encode([
+        'at' => now_iso(),
+        'ip' => $line(client_ip(), 45),
+        'place' => '',
+        'ua' => $line($_SERVER['HTTP_USER_AGENT'] ?? '', 400),
+        'lang' => $line(preg_split('/[,;]/', (string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''))[0], 20),
+        'via' => $via,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $file = "$OPENS/$code.jsonl";
+    if (@file_put_contents($file, $entry . "\n", FILE_APPEND | LOCK_EX) === false) { error_log('Záznam rozbalení se nepodařilo uložit.'); return; }
+    clearstatcache(true, $file);
+    if (filesize($file) > OPENS_KEPT * 1500) write_atomic($file, implode("\n", array_slice(file($file, FILE_IGNORE_NEW_LINES), -OPENS_KEPT)) . "\n");   // now and then cut off the oldest
+}
+/** newest first */
+function list_opens(string $code): array {
+    global $OPENS;
+    $file = "$OPENS/$code.jsonl";
+    if (!safe_name($code) || !is_file($file)) return [];
+    $rows = array_map(function ($l) { return json_decode($l, true); }, array_slice(file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES), -OPENS_KEPT));
+    return array_values(array_reverse(array_filter($rows, 'is_array')));
 }
 function gifts_by_owner(string $owner): array {
     global $GIFTS;
@@ -962,6 +1001,7 @@ try {
         if (count($seg) === 3 && $seg[2] === 'open' && $method === 'POST') {
             $b = body_json();
             $preview = ($b['preview'] ?? false) === true && $isOwner();
+            $via = 'none';
             if (($b['preview'] ?? false) === true && !$preview) fail(403, 'not_owner', 'Náhled může zobrazit jen autor dárku přihlášený ve své dílně.');
             if (!$preview) {
                 $viaToken = is_string($b['token'] ?? null) && check_token($SECRET, gift_scope($g), $b['token']);
@@ -969,9 +1009,10 @@ try {
                     usleep(600000);
                     fail(401, 'bad_password', 'Tohle heslo dárek neotevře.');
                 }
+                $via = $viaToken ? 'token' : (!empty($g['passwordHash']) ? 'password' : 'none');
                 if (is_locked($g)) fail(423, 'locked', 'Dárek ještě nejde rozbalit.', ['openAt' => $g['openAt'], 'serverNow' => now_iso()]);
             }
-            if (!$preview && !$isOwner()) track($g, 'open');
+            if (!$preview && !$isOwner()) { log_open($g['code'], $via); track($g, 'open'); }
             send_json(['gift' => public_gift($g), 'token' => $preview ? null : sign_token($SECRET, gift_scope($g), GIFT_TTL), 'preview' => $preview]);
         }
         if (count($seg) === 3 && $seg[2] === 'subscribe' && ($method === 'POST' || $method === 'DELETE')) {
@@ -1223,6 +1264,8 @@ try {
             if (!$g || ($g['owner'] ?? null) !== $w['id']) fail(404, 'not_found', 'Box nenalezen.');
 
             if (count($seg) === 3 && $method === 'GET') send_json(admin_view($g) + ['stats' => get_stats($g['code'])]);
+            // who unwrapped it, newest first
+            if (count($seg) === 4 && $seg[3] === 'opens' && $method === 'GET') send_json(['opens' => list_opens($g['code'])]);
 
             if (count($seg) === 3 && $method === 'PUT') {
                 $b = body_json();

@@ -140,6 +140,23 @@ button.gift { cursor: pointer; }
 .gift.bow-small .bow { width: 46%; height: calc(var(--w) * .24); }
 .gift.bow-small .tail { bottom: -30%; }
 
+/* simple: the flat bow of the site's icon – two petals and a round knot, no tails */
+.gift.bow-simple .bow { bottom: 93%; width: 60%; height: calc(var(--w) * .2); filter: drop-shadow(0 calc(var(--w) * .008) calc(var(--w) * .012) rgba(0,0,0,.35)); }
+.gift.bow-simple .tail { display: none; }
+.gift.bow-simple .loop.l, .gift.bow-simple .loop.r {
+  --petal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='16.6 7.8 15.4 9' preserveAspectRatio='none'%3E%3Cpath d='M32 16c-6-10-17-10-15-3 1 4 9 4 15 3z'/%3E%3C/svg%3E");
+  left: 0; bottom: 0; width: 50%; height: 100%; margin: 0; border-radius: 0; box-shadow: none; transform: none;
+  background: linear-gradient(125deg, #fff3 , transparent 40%), linear-gradient(100deg, var(--rb-l) 35%, var(--rb-m) 82%, var(--rb-d));
+  -webkit-mask: var(--petal) 0 0 / 100% 100% no-repeat; mask: var(--petal) 0 0 / 100% 100% no-repeat;
+}
+.gift.bow-simple .loop.r { left: 50%; transform: scaleX(-1); }
+/* the fold running into the knot */
+.gift.bow-simple .loop.l::after, .gift.bow-simple .loop.r::after {
+  left: 42%; right: 0; top: 46%; bottom: 14%; border-radius: 0; box-shadow: none; opacity: .4;
+  background: linear-gradient(90deg, transparent, var(--rb-d)); clip-path: polygon(0 30%, 100% 78%, 100% 100%, 12% 62%);
+}
+.gift.bow-simple .knot { width: 21%; height: auto; aspect-ratio: 1; bottom: -14%; border-radius: 50%; background: radial-gradient(circle at 38% 32%, var(--rb-m), var(--rb-d) 85%); }
+
 .gift.bow-none .bow { display: none; }
 
 /* ---------- decoration tucked under the bow ---------- */

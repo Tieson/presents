@@ -1,0 +1,56 @@
+/* The photo / postcard taken out of the box (keepsake.js). The print is sized in em: its font-size is its scale. */
+.keepsake .keepsake-open {
+  appearance: none; display: block; width: 100%; padding: 0; border: 0; border-radius: 0;
+  font: inherit; color: inherit; cursor: zoom-in;
+}
+.keepsake .keepsake-open:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+.keepsake.taken { visibility: hidden; }
+
+.is-polaroid .kv-print { cursor: zoom-in; }
+.is-postcard .kv-print { cursor: pointer; }
+.zoomed .kv-print { cursor: grab; }
+.zoomed .kv-stage:active .kv-print { cursor: grabbing; }
+
+.kv-print { position: relative; width: 22em; transform-style: preserve-3d; line-height: 1.3; }
+.kv-face {
+  backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  box-shadow: 0 1.6em 3em -.8em rgba(0,0,0,.65), 0 .2em .6em rgba(0,0,0,.3);
+}
+.kv-img { position: relative; overflow: hidden; aspect-ratio: var(--ratio); background: #1a1a1a; }
+.kv-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* light sliding over the glossy paper as the print leans */
+.kv-sheen {
+  position: absolute; inset: -10% -60%; pointer-events: none; mix-blend-mode: soft-light;
+  background: linear-gradient(105deg, transparent 38%, rgba(255,255,255,.55) 49%, rgba(255,255,255,.15) 55%, transparent 64%);
+}
+
+.is-polaroid .kv-face { padding: .85em .85em 0; background: linear-gradient(180deg, #fffdf8, #f3eee2); }
+.kv-caption {
+  margin: 0; min-height: 3.6em; padding: .8em .4em .9em; display: grid; place-items: center;
+  font-family: var(--f-display); font-style: italic; color: #3b2b1c; text-align: center; overflow-wrap: anywhere; text-wrap: balance;
+}
+
+.is-postcard .kv-face { background: linear-gradient(180deg, #fbf6ea, #efe6d2); border-radius: .2em; }
+.is-postcard .kv-front { padding: .7em; }
+.kv-back {
+  position: absolute; inset: 0; transform: rotateY(180deg);
+  display: grid; grid-template-columns: 1.35fr 1fr; padding: 1.1em;
+}
+.kv-text {
+  margin: 0; padding-right: 1em; min-width: 0; min-height: 0; display: grid; align-content: center; overflow: hidden;
+  font-family: var(--f-display); font-style: italic; line-height: 1.4; color: #2c3e6b;
+}
+.kv-text span { display: block; overflow-wrap: anywhere; text-wrap: pretty; }
+.kv-address {
+  position: relative; border-left: 1px solid rgba(59,43,28,.3); padding-left: 1em; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 1.3em; padding-bottom: .6em;
+}
+.kv-address i { height: 1px; flex: none; background: rgba(59,43,28,.28); }
+.kv-address i:last-child { width: 60%; }
+.kv-address .pc-stamp {
+  right: .2em; top: .2em; width: 2.6em; height: 3em; font-size: 1em;
+  outline-width: .16em; outline-offset: -.1em;
+}
+.kv-address .pc-stamp::after { left: -1.3em; top: 1em; width: 2.7em; height: 2.7em; border-width: .1em; }
+
+.kv-turn { padding: 0 18px 0 14px; }

@@ -9,6 +9,7 @@
  *      xd:files      hash  id → PDF meta JSON       xd:ownf:<id>  set of the workshop's file ids
  *      xd:stats:<code> hash  views, opens, firstViewAt, lastViewAt, firstOpenAt, lastOpenAt
  *                     (separate from the box, so a visit never overwrites the creator's edit)
+ *      xd:opens:<code> list  log of unwraps (JSON: time, IP, browser), newest first, at most OPENS_KEPT
  *      xd:due        zset  code → unlock time (ms): boxes that still have to notify when they unlock
  *      xd:subs:<scope> hash sha256(endpoint) → push subscription JSON   (scope g:<code> | w:<workshop id>)
  *      xd:inbox      hash  sha256(endpoint) → last notification text for the service worker
@@ -16,6 +17,8 @@
  *    through the API after the password + unlock check, the blob URL never
  *    reaches the browser. (BLOB_ACCESS=public works for a public store too.)
  */
+const OPENS_KEPT = 200;
+
 export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "private", keyPrefix = "xd:", blobImpl = null }) {
   if (!redisUrl || !redisToken) throw new Error("Missing Upstash Redis env (UPSTASH_REDIS_REST_URL / _TOKEN or KV_REST_API_URL / _TOKEN)");
 
@@ -87,7 +90,7 @@ export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "p
     async deleteGift(code) {
       const g = await this.getGift(code);
       await redis("HDEL", K("gifts"), code);
-      await redis("DEL", K(`stats:${code}`));
+      await redis("DEL", K(`stats:${code}`), K(`opens:${code}`));
       if (g?.owner) await redis("SREM", K(`own:${g.owner}`), code);
     },
 
@@ -114,6 +117,9 @@ export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "p
     },
     async getStats(code) { return statsOf(hash(await redis("HGETALL", K(`stats:${code}`)))); },
     async getStatsMany(codes) { return (await pipeline(codes.map(c => ["HGETALL", K(`stats:${c}`)]))).map(r => statsOf(hash(r))); },
+
+    async addOpen(code, entry) { await pipeline([["LPUSH", K(`opens:${code}`), JSON.stringify(entry)], ["LTRIM", K(`opens:${code}`), 0, OPENS_KEPT - 1]]); },
+    async listOpens(code) { return ((await redis("LRANGE", K(`opens:${code}`), 0, OPENS_KEPT - 1)) || []).map(parse); },
 
     /* files */
     async saveFile(meta, buf) {

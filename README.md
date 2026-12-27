@@ -7,18 +7,18 @@ zadá heslo a ve stanovený čas si dárek „rozbalí“. Dárky se balí v **J
 
 - **Vlastní dílna pro každého, bez registrace a hesla.** Na `/dilna` si ji kdokoli založí jedním kliknutím (název a e-mail jsou nepovinné) a dostane **tajný odkaz** `…/dilna#klic=…`. Odkaz je jediný klíč: kdo ho má, může dárky upravovat, takže jde i sdílet. V dílně se dá kdykoli zobrazit a zkopírovat, nebo vyměnit za nový (starý přestane platit a ostatní zařízení se odhlásí). Na zařízení, kde se odkaz jednou otevřel, zůstane přihlášení rok. Dílnu jde smazat i se všemi boxy a PDF.
 - **Dárkové boxy** s vlastním názvem („Dárek pro sestřičku“). U každého jde nastavit, jestli název uvidí i příjemce.
-- **Položky** s názvem, popisem a PDF poukazem. Řadí se přetažením za úchyt, šipkami nebo klávesnicí (fokus na úchytu + ↑/↓). Příjemce je vidí vždy.
+- **Položky** s názvem, popisem a PDF poukazem. Řadí se přetažením za úchyt, šipkami nebo klávesnicí (fokus na úchytu + ↑/↓). Příjemce je vidí vždy. Poukaz z krabice vyletí jako složený dopis se stuhou a pečetí v barvách dárku. Tažením (prstem i myší), roztažením dvou prstů nebo klepnutím se pečeť zlomí a dopis se rozloží přes celou obrazovku. Pak se ovládá jako papír: do stran se odkládají stránky, dvojklepnutím nebo dvěma prsty se přiblíží, odhozením se složí a vrátí do krabice. Tlačítka (stránky, přiblížení, tisk, stažení, zavření) jsou schovaná a ukážou se po kliknutí na poukaz. Vykresluje je pdf.js, které se načte až při otevření poukazu.
 - **Adresa** = kód ze slabik (`bekalo-mitusa`), dobře se čte i opisuje. Kód jde kdykoli vygenerovat znovu.
 - **Heslo**, nebo dárek bez hesla. Na velikosti písmen a diakritice nezáleží. Server ukládá jen otisk (PBKDF2).
 - **Čas odemčení:** Štědrý večer (24. 12. 18:00), vlastní datum a čas, nebo „kdykoli“. Navíc **ruční odemčení** jedním přepínačem.
 - **Vše kontroluje backend:** heslo, čas odemčení (podle hodin serveru) i stažení PDF. Odkaz na PDF má podepsaný token a server při každém stažení znovu ověří i zámek.
-- **Vzhled krabice:** 14 papírů (i hnědý balicí, zlatý nebo mrazivě modrý) a 13 vzorů, z toho vánoční: stromky, baňky, cesmína, lízátka, perníčky, sobi, srdíčka, vločky a hvězdičky. U vzoru jde nastavit **barvu** (nabídka sedí k papíru) a **výraznost** posuvníkem. Dál 10 barev stuhy, převázání do kříže, jednou stuhou nebo bez stuhy, 5 druhů **mašle** (klasická, dvojitá, růžice, malá, bez mašle), 7 **ozdob** (cesmína, jehličí se šiškou, lízátko, baňka, hvězda, zvonečky, pomeranč se skořicí) a pečeť s iniciálami. Živý náhled v dílně, ikonky v seznamu boxů mají stejné barvy.
-- **Fotka nebo pohled:** do boxu jde vložit vlastní fotku. Po rozbalení ji příjemce uvidí jako polaroid s popiskem, nebo jako pohlednici s věnováním a známkou. Prohlížeč fotku před nahráním zmenší (max. 1600 px) a uloží znovu jako JPEG, čímž z ní zmizí i údaje o místě pořízení (EXIF/GPS). Fotka je chráněná stejně jako PDF: až po hesle a v čase odemčení.
+- **Vzhled krabice:** 14 papírů (i hnědý balicí, zlatý nebo mrazivě modrý) a 13 vzorů, z toho vánoční: stromky, baňky, cesmína, lízátka, perníčky, sobi, srdíčka, vločky a hvězdičky. U vzoru jde nastavit **barvu** (nabídka sedí k papíru) a **výraznost** posuvníkem. Dál 10 barev stuhy, převázání do kříže, jednou stuhou nebo bez stuhy, 6 druhů **mašle** (klasická, dvojitá, růžice, malá, jednoduchá jako v ikonce, bez mašle), 7 **ozdob** (cesmína, jehličí se šiškou, lízátko, baňka, hvězda, zvonečky, pomeranč se skořicí) a pečeť s iniciálami. Živý náhled v dílně, ikonky v seznamu boxů mají stejné barvy.
+- **Fotka nebo pohled:** do boxu jde vložit vlastní fotku. Po rozbalení ji příjemce uvidí jako polaroid s popiskem, nebo jako pohlednici s věnováním a známkou. Kliknutím ji vezme do ruky: zvětší se přímo na stránce, jde přiblížit, posouvat, pohled i otočit na druhou stranu, a odhozením nebo klepnutím vedle ji zase vrátí. Prohlížeč fotku před nahráním zmenší (max. 1600 px) a uloží znovu jako JPEG, čímž z ní zmizí i údaje o místě pořízení (EXIF/GPS). Fotka je chráněná stejně jako PDF: až po hesle a v čase odemčení.
 - **Rozbalování:** najednou, postupně (každá položka je malá krabička) nebo ať si vybere příjemce. Postup se příjemci pamatuje i po zavření stránky. „Zabalit znovu“ ho vynuluje.
 - Náhled jako příjemce pro přihlášeného tvůrce (obejde heslo i zámek).
 - **Úvodní stránka** je rozcestník: „Zabalit dárek“ (→ dílna) nebo „Mám kód dárku“. Po rozbalení celého dárku příjemce uvidí pozvánku zabalit vlastní dárek a tip uložit si stránku do záložek.
 - **Příležitosti:** Vánoce, narozeniny, svatba a „Pro radost“ (cokoli jiného). Přepínají se nahoře v dílně. Každá má vlastní název dílny (Ježíškova, Narozeninová, Svatební, Dárková), barvy, texty, výchozí vzhled krabice, částice v pozadí (sníh, konfety, okvětní lístky, jiskry) a **doručení**: na Vánoce přiletí Ježíšek jako světýlko a zazvoní zvoneček, na narozeniny dárek přiletí na balóncích, na svatbu vykvete ze světla, jinak spadne a odrazí se. Box si příležitost pamatuje, takže ji příjemce vidí vždy ve stylu, ve kterém byl zabalený.
-- **Kdo dárek viděl:** dílna ukazuje, kolikrát a kdy se odkaz otevřel a kdy byl dárek rozbalen. Tvůrcovy vlastní návštěvy a náhledy se nepočítají. V seznamu boxů je u každého zámek (zamčeno/odemčeno) a stav „Otevřeno 2×, nerozbaleno“ nebo „Rozbaleno 24. 12. 18:03“.
+- **Kdo dárek viděl:** dílna ukazuje, kolikrát a kdy se odkaz otevřel a kdy byl dárek rozbalen. Tvůrcovy vlastní návštěvy a náhledy se nepočítají. V seznamu boxů je u každého zámek (zamčeno/odemčeno) a stav „Otevřeno 2×, nerozbaleno“ nebo „Rozbaleno 24. 12. 18:03“. **Záznam rozbalení** u boxu vypíše každé rozbalení (posledních 200): čas, zařízení a prohlížeč, IP adresu, jazyk a na Vercelu i přibližné místo. Vidí ho jen tvůrce a smaže se s boxem.
 - **Upozornění:**
   - E-mail obdarovanému **v čas odemčení** (s odkazem, bez hesla), případně hned po ručním odemčení.
   - Tlačítko **Zazvonit zvonečkem** (u narozenin „Zatroubit na frkačku“, u svatby „Cinknout skleničkou“, jinak „Zaťukat na dveře“) pošle e-mail i systémové upozornění. Kdo má dárek otevřený, tomu zazvoní přímo na stránce.
@@ -99,7 +99,7 @@ npm ci && npm run build
 npm start                # http://localhost:3000, data v ./data
 ```
 
-Za reverzní proxy (nginx, Caddy) posílej `X-Forwarded-Proto`, aby cookie dostala příznak `Secure`.
+Za reverzní proxy (nginx, Caddy) posílej `X-Forwarded-Proto`, aby cookie dostala příznak `Secure`. A `X-Forwarded-For`, aby se v záznamu rozbalení objevila adresa návštěvníka, ne proxy.
 
 ## E-maily (SMTP)
 
@@ -136,6 +136,7 @@ Test: `npm test` vyzkouší e-maily proti lokálnímu SMTP serveru. Pro PHP spus
 - Nahrávky: vzkaz i video z rozbalování se nahrávají v prohlížeči a vejdou se do limitu jednoho souboru (`MAX_UPLOAD_MB`, na Vercelu 4 MB), kvalita se podle něj nastaví sama. Kamera a mikrofon vyžadují HTTPS. Video z rozbalování přijme server jen u boxu, kde o něj tvůrce požádal, a jen od toho, kdo dárek rozbalil. Vidí ho pouze tvůrce a počítá se do místa dílny.
 - Limity na dílnu: `MAX_GIFTS` boxů (50) a `MAX_STORAGE_MB` místa na PDF (100 MB). Volitelný `SIGNUP_CODE` omezí zakládání dílen.
 - E-maily: adresa pro odkazy v e-mailu se bere jen z `APP_URL`, nikdy z hlavičky `Host`. Obnova ztraceného odkazu odpoví vždy stejně, takže nejde zjistit, které adresy mají dílnu. Jedna dílna dostane nejvýš jeden e-mail za minutu.
+- Záznam rozbalení obsahuje IP adresy, tedy osobní údaje. Hlavičce `X-Forwarded-For` server věří jen od vlastní reverzní proxy a bere z ní poslední adresu, takže ji návštěvník nepodvrhne.
 - Hesla k dárkům: PBKDF2-SHA256, 210 000 iterací. Špatný pokus server zdrží o 0,6 s.
 - Kód má 12 písmen ze 70 slabik, tedy zhruba 10¹¹ kombinací. Dárek bez hesla je chráněný jen tímhle kódem.
 - Při změně hesla nebo kódu přestanou platit dřív vydané odkazy na PDF.
