@@ -3,7 +3,9 @@ import "./wrap.js";
 import "./fx.js";
 import "./themes.js";
 import "./rec.js";
+import "./viewer.js";
 import "./keepsake.js";
+import "./voucher.js";
 
 /* Screen height for the one-screen layout.
    Pinned to the real window height on load and on rotation / browser-bar changes.
@@ -445,18 +447,25 @@ import "./keepsake.js";
   const revealed = () => Math.min(total(), Math.max(0, Number(store(key("n"))) || 0));
   const toTop = (smooth = true) => scrollTo({ top: 0, behavior: smooth && !reduce ? "smooth" : "auto" });
 
-  function fileUrl(it, dl) {
+  /** address below api/ */
+  function filePath(it) {
     const g = opened.g;
-    return `api/gifts/${encodeURIComponent(g.code)}/items/${encodeURIComponent(it.id)}/file?t=${encodeURIComponent(opened.token)}${dl ? "&dl=1" : ""}`;
+    return `gifts/${encodeURIComponent(g.code)}/items/${encodeURIComponent(it.id)}/file?t=${encodeURIComponent(opened.token)}`;
   }
   function fileActions(it) {
     if (!it.file) return "";
     return `<span class="actions">
-      <a class="btn small gold" href="${fileUrl(it, false)}" target="_blank" rel="noopener">Otevřít poukaz</a>
-      <a class="btn small ghost" href="${fileUrl(it, true)}">Stáhnout PDF</a>
+      <button type="button" class="btn small gold" data-voucher="${esc(it.id)}" aria-haspopup="dialog">Otevřít poukaz</button>
+      <a class="btn small ghost" href="api/${filePath(it)}&dl=1">Stáhnout PDF</a>
       <span class="file-meta">${esc(formatSize(it.file.size))}</span>
     </span>`;
   }
+  document.addEventListener("click", e => {
+    const btn = e.target.closest("[data-voucher]"), it = btn && opened?.g.items.find(i => i.id === btn.dataset.voucher);
+    if (it?.file) window.XDvoucher.open(btn, filePath(it), it.name || "Překvapení");
+  });
+  // the PDF engine is big: fetch it as soon as a finger or the mouse is on the button
+  for (const type of ["pointerover", "focusin"]) document.addEventListener(type, e => { if (e.target.closest?.("[data-voucher]")) window.XDvoucher.warm(); });
   /* the photo / postcard inside the box */
   function photoHtml(g, delay) {
     const p = g.photo;

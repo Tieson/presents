@@ -6,26 +6,10 @@
 .keepsake .keepsake-open:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
 .keepsake.taken { visibility: hidden; }
 
-.kv {
-  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
-  margin: 0; padding: 0; border: 0; background: none; color: var(--cream);
-  overflow: hidden; overscroll-behavior: contain; touch-action: none;
-  -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
-}
-.kv::backdrop { background: none; overflow: hidden; overscroll-behavior: contain; }
-.kv-veil {
-  position: absolute; inset: 0; opacity: 0;
-  background:
-    radial-gradient(60% 50% at 50% 46%, color-mix(in srgb, var(--gold) 20%, transparent), transparent 75%),
-    radial-gradient(120% 90% at 50% 45%, color-mix(in srgb, var(--velvet) 95%, transparent), var(--velvet-deep) 85%);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-}
-.kv-stage { position: absolute; inset: 0; touch-action: none; }
-.kv-move { position: absolute; left: 50%; top: 50%; width: max-content; }
 .is-polaroid .kv-print { cursor: zoom-in; }
 .is-postcard .kv-print { cursor: pointer; }
-.kv.zoomed .kv-print { cursor: grab; }
-.kv.zoomed .kv-stage:active .kv-print { cursor: grabbing; }
+.zoomed .kv-print { cursor: grab; }
+.zoomed .kv-stage:active .kv-print { cursor: grabbing; }
 
 .kv-print { position: relative; width: 22em; transform-style: preserve-3d; line-height: 1.3; }
 .kv-face {
@@ -69,26 +53,4 @@
 }
 .kv-address .pc-stamp::after { left: -1.3em; top: 1em; width: 2.7em; height: 2.7em; border-width: .1em; }
 
-/* controls: gold-rimmed buttons, no toolbar */
-.kv-btn {
-  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-width: 46px; height: 46px; padding: 0 11px; border: 0; border-radius: 999px; cursor: pointer;
-  font: 400 12px/1 var(--f-body); letter-spacing: .18em; text-transform: uppercase; text-decoration: none;
-  color: var(--gold-light); background: color-mix(in srgb, var(--velvet-deep) 72%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 45%, transparent), 0 6px 16px -8px rgba(0,0,0,.8);
-  transition: box-shadow .2s, opacity .25s;
-}
-.kv-btn:hover { box-shadow: inset 0 0 0 1px var(--gold), 0 6px 16px -8px rgba(0,0,0,.8); }
-.kv-btn:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 3px; }
-.kv-btn[aria-disabled=true] { opacity: .45; cursor: default; }
 .kv-turn { padding: 0 18px 0 14px; }
-.kv-close { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(14px + env(safe-area-inset-right, 0px)); }
-.kv-bar {
-  position: absolute; left: 0; right: 0; bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-  display: flex; justify-content: center; gap: 10px; pointer-events: none;
-}
-.kv-bar > * { pointer-events: auto; }
-.kv-close, .kv-bar { animation: kvIn .4s .15s ease both; }
-.kv.closing .kv-close, .kv.closing .kv-bar { animation: none; opacity: 0; transition: opacity .15s; }
-@keyframes kvIn { from { opacity: 0; } }
-@media (max-height: 499px) { .kv-bar { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); } .kv-btn { min-width: 40px; height: 40px; } }

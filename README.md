@@ -7,7 +7,7 @@ zadá heslo a ve stanovený čas si dárek „rozbalí“. Dárky se balí v **J
 
 - **Vlastní dílna pro každého, bez registrace a hesla.** Na `/dilna` si ji kdokoli založí jedním kliknutím (název a e-mail jsou nepovinné) a dostane **tajný odkaz** `…/dilna#klic=…`. Odkaz je jediný klíč: kdo ho má, může dárky upravovat, takže jde i sdílet. V dílně se dá kdykoli zobrazit a zkopírovat, nebo vyměnit za nový (starý přestane platit a ostatní zařízení se odhlásí). Na zařízení, kde se odkaz jednou otevřel, zůstane přihlášení rok. Dílnu jde smazat i se všemi boxy a PDF.
 - **Dárkové boxy** s vlastním názvem („Dárek pro sestřičku“). U každého jde nastavit, jestli název uvidí i příjemce.
-- **Položky** s názvem, popisem a PDF poukazem. Řadí se přetažením za úchyt, šipkami nebo klávesnicí (fokus na úchytu + ↑/↓). Příjemce je vidí vždy.
+- **Položky** s názvem, popisem a PDF poukazem. Řadí se přetažením za úchyt, šipkami nebo klávesnicí (fokus na úchytu + ↑/↓). Příjemce je vidí vždy. Poukaz se mu otevře přímo na stránce přes celou obrazovku, bez lišty prohlížeče PDF: stránky se obracejí šipkami nebo tažením, jdou přiblížit, vytisknout i stáhnout. Vykresluje je pdf.js, které se načte až při otevření poukazu.
 - **Adresa** = kód ze slabik (`bekalo-mitusa`), dobře se čte i opisuje. Kód jde kdykoli vygenerovat znovu.
 - **Heslo**, nebo dárek bez hesla. Na velikosti písmen a diakritice nezáleží. Server ukládá jen otisk (PBKDF2).
 - **Čas odemčení:** Štědrý večer (24. 12. 18:00), vlastní datum a čas, nebo „kdykoli“. Navíc **ruční odemčení** jedním přepínačem.
