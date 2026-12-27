@@ -462,7 +462,9 @@ import "./voucher.js";
   }
   document.addEventListener("click", e => {
     const btn = e.target.closest("[data-voucher]"), it = btn && opened?.g.items.find(i => i.id === btn.dataset.voucher);
-    if (it?.file) window.XDvoucher.open(btn, filePath(it), it.name || "Překvapení");
+    if (!it?.file) return;
+    const a = W.normalize(opened.g.appearance);
+    window.XDvoucher.open(btn, filePath(it), it.name || "Překvapení", { id: it.id, vars: W.vars(a), seal: a.seal, ribbon: a.ribbonStyle !== "none" });
   });
   // the PDF engine is big: fetch it as soon as a finger or the mouse is on the button
   for (const type of ["pointerover", "focusin"]) document.addEventListener(type, e => { if (e.target.closest?.("[data-voucher]")) window.XDvoucher.warm(); });
@@ -917,6 +919,7 @@ import "./voucher.js";
 
   function rewrap() {
     store(key("n"), null); store(key("m"), null);
+    window.XDvoucher.reseal();
     resetView(); showOpen();
     toTop();
   }

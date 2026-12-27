@@ -69,14 +69,10 @@
         else if (v.goal.z === 1) v.afterTap(() => turn());
       },
       /* dragging the postcard sideways turns it over */
-      swipe: {
-        on: () => card,
-        start() { from = v.cur.f; },
-        move(dx) { v.cur.f = v.goal.f = from + dx / Math.min(W, 520) * 180; v.vel.f = 0; },
-        end(dx, vx) {
-          const by = Math.abs(vx) > .4 ? Math.sign(vx) : Math.abs(dx) > Math.min(W, 520) * .4 ? Math.sign(dx) : 0;
-          setFace((Math.round(from / 180) + by) * 180);
-        }
+      grab(dx, dy) {
+        if (!card || Math.abs(dx) <= Math.abs(dy)) return null;
+        from = v.cur.f;
+        return sideways;
       },
       key(e) {
         if (!card || v.goal.z > 1 || !["ArrowLeft", "ArrowRight"].includes(e.key)) return false;
@@ -87,6 +83,13 @@
       onFinish() { figure.classList.remove("taken"); }       // visible again first, so the focus can return to it
     });
     if (!v) return;
+    const sideways = {
+      move(dx) { v.cur.f = v.goal.f = from + dx / Math.min(W, 520) * 180; v.vel.f = 0; },
+      end(dx, dy, vx) {
+        const by = Math.abs(vx) > .4 ? Math.sign(vx) : Math.abs(dx) > Math.min(W, 520) * .4 ? Math.sign(dx) : 0;
+        setFace((Math.round(from / 180) + by) * 180);
+      }
+    };
     const print = v.$(".kv-print"), sheen = v.$(".kv-sheen"), bTurn = v.$("[data-do=turn]");
 
     /** a long dedication: smaller handwriting until it fits the back */

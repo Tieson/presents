@@ -15,10 +15,13 @@
 
   /** o: { className, label, stage, controls   – markup; .kv-move inside the stage is what moves
            hit                               – selector of the thing itself (a tap beside it closes)
-           max, springs: { key: [stiffness, damping] }   – extra animated values
+           max, springs: { key: [stiffness, damping, tolerance] }   – extra animated values
            size(), bake(zoom), draw(cur)     – its size at zoom 1; make it that big for real; paint the extra values
            home()                            – { x, y, z, r } where it lies on the page
-           tap(p, second), swipe, wheel(e), key(e), skip(e), lean, onRest(zoom), onClosing(), onFinish() } */
+           tap(p, second), beside()          – a tap on it; a tap beside it (true = handled, don't close)
+           grab(dx, dy), spread()            – take over a one-finger drag / two fingers: { move, end } or null
+           fixed()                           – true = it can't be zoomed now
+           wheel(e), key(e), skip(e), lean, pinchAway, onRest(zoom), onClosing(), onFinish() } */
   function open(o) {
     if (isOpen) return null;
     isOpen = true;
@@ -41,7 +44,7 @@
     const cur = { x: 0, y: 0, z: 1, r: 0, tx: 0, ty: 0, o: 0 };
     for (const k in o.springs) cur[k] = 0;
     const goal = { ...cur }, vel = Object.fromEntries(Object.keys(cur).map(k => [k, 0]));
-    const TINY = { z: .002, o: .002, p: .001 };
+    const TINY = { z: .002, o: .002 };
     let baked = 1, W = 0, H = 0;
     let raf = 0, last = 0, ready = false, closing = false, finished = false;
     const openedAt = performance.now();
@@ -67,7 +70,7 @@
         }
       }
       for (const k in cur) {
-        const eps = TINY[k] || .1;
+        const eps = TINY[k] || o.springs?.[k]?.[2] || .1;
         if (Math.abs(goal[k] - cur[k]) > eps || Math.abs(vel[k]) > eps * 8) moving = true;
         else { cur[k] = goal[k]; vel[k] = 0; }
       }
@@ -111,7 +114,7 @@
     }
     /** zoom so that the spot under (px, py) – measured from the middle of the screen – stays put */
     function zoomStep(z, px = 0, py = 0) {
-      if (!ready || closing) return;
+      if (!ready || closing || o.fixed?.()) return;
       const nz = clamp(z, 1, MAX);
       goal.x = px - (px - goal.x) * nz / goal.z;
       goal.y = py - (py - goal.y) * nz / goal.z;
@@ -158,8 +161,12 @@
 
     function startGesture() {
       const p = [...pointers.values()];
+      if (p.length >= 2) g?.h?.end(0, 0, 0, 0);
       Object.assign(goal, { x: cur.x, y: cur.y, z: cur.z });
-      if (p.length >= 2) {
+      const own = p.length >= 2 && o.spread?.();
+      if (own) {
+        g = { kind: "own", two: true, h: own, d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, moved: true };
+      } else if (p.length >= 2) {
         g = { kind: "pinch", d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2, z: cur.z, x: cur.x, y: cur.y, moved: true };
       } else if (p.length) {
         g = { kind: cur.z > 1.01 ? "pan" : "free", sx: p[0].x, sy: p[0].y, x: cur.x, y: cur.y, moved: g?.kind === "pinch", vx: 0, vy: 0, t: performance.now(), lx: p[0].x, ly: p[0].y };
@@ -176,7 +183,7 @@
       const p = pointers.get(e.pointerId), q = at(e);
       if (!p) {
         // mouse just hovering: the print leans towards it
-        if (o.lean && e.pointerType === "mouse" && !closing && goal.z === 1 && !reduce.matches) {
+        if ((o.lean === true || o.lean?.()) && e.pointerType === "mouse" && !closing && goal.z === 1 && !reduce.matches) {
           goal.ty = clamp(q.x / (innerWidth / 2), -1, 1) * 7;
           goal.tx = clamp(q.y / (innerHeight / 2), -1, 1) * -5;
           wake();
@@ -185,6 +192,12 @@
       }
       p.x = q.x; p.y = q.y;
       if (!g || g.kind === "none") return;
+      if (g.two) {
+        const [a, b] = [...pointers.values()];
+        g.h.move(Math.hypot(a.x - b.x, a.y - b.y) / g.d - 1);
+        draw();
+        return;
+      }
       if (g.kind === "pinch") {
         const [a, b] = [...pointers.values()];
         const nz = clamp(g.z * Math.hypot(a.x - b.x, a.y - b.y) / g.d, .6, MAX * 1.2);
@@ -200,11 +213,12 @@
         g.moved = true;
         clearTimeout(tapTimer); lastTap = null;
         if (getSelection()?.isCollapsed === false && dlg.contains(getSelection().anchorNode)) { g.kind = "none"; return; }   // a long press selected text: the finger extends it
-        if (g.kind === "free" && o.swipe?.on() && Math.abs(dx) > Math.abs(dy)) { g.kind = "swipe"; o.swipe.start(); }
+        const h = g.kind === "free" && o.grab?.(dx, dy);
+        if (h) { g.kind = "own"; g.h = h; }
       }
       g.vx = g.vx * .6 + (p.x - g.lx) / dt * .4; g.vy = g.vy * .6 + (p.y - g.ly) / dt * .4;
       g.t = t; g.lx = p.x; g.ly = p.y;
-      if (g.kind === "swipe") { o.swipe.move(dx); draw(); return; }
+      if (g.kind === "own") { g.h.move(dx, dy); draw(); return; }
       goal.x = g.x + dx; goal.y = g.y + dy;
       if (g.kind === "free") {
         cur.r = goal.r = clamp(dx / 40, -8, 8);
@@ -216,14 +230,19 @@
       const p = pointers.get(e.pointerId);
       if (!p) return;
       pointers.delete(e.pointerId);
-      if (pointers.size) { startGesture(); return; }
+      if (pointers.size) {
+        if (g?.two) { g.h.end(0, 0, 0, 0); g = { kind: "none" }; settle(); return; }
+        if (g?.kind === "pinch" && o.pinchAway && cur.z < .8 && !closing) { close(); return; }
+        startGesture();
+        return;
+      }
       const was = g; g = null;
       if (closing || !was) return;
       if (was.kind === "none") { settle(); return; }
-      if (cancelled) { if (was.kind === "swipe") o.swipe.end(0, 0); settle(); return; }
+      if (cancelled) { was.h?.end(0, 0, 0, 0); settle(); return; }
       if (!was.moved) { settle(); tap(p); return; }
       if (performance.now() - was.t > 80) was.vx = was.vy = 0;       // stopped before letting go
-      if (was.kind === "swipe") { o.swipe.end(p.x - was.sx, was.vx); settle(); return; }
+      if (was.kind === "own") { was.h.end(p.x - was.sx, p.y - was.sy, was.vx, was.vy); settle(); return; }
       if (was.kind === "free") {
         const dist = Math.hypot(cur.x, cur.y), speed = Math.hypot(was.vx, was.vy);
         if (dist > 130 || (speed > .7 && dist > 30)) { close(); return; }
@@ -237,7 +256,7 @@
     function tap(p) {
       const t = performance.now();
       if (t - openedAt < 400) return;                              // second half of a double click on the page
-      if (!p.target.closest(o.hit)) { close(); return; }
+      if (!p.target.closest(o.hit)) { if (!o.beside?.()) close(); return; }
       clearTimeout(tapTimer);
       const second = !!lastTap && t - lastTap.t < 300 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 40;
       lastTap = second ? null : { x: p.x, y: p.y, t };
