@@ -8,11 +8,13 @@ Chyby mají tvar `{ "error": "kod_chyby", "message": "lidsky čitelný text" }`.
 | Metoda | Cesta | Popis |
 |---|---|---|
 | GET | `gifts/{code}` | Obálka dárku: `{ code, title, hasPassword, locked, openAt, serverNow }`. `title` je `null`, pokud ho tvůrce skryl. |
-| POST | `gifts/{code}/open` | Tělo `{ password }` nebo `{ token }` (dříve vydaný token, aby příjemce nemusel heslo psát znovu). Vrací `{ gift, token }`. `401 bad_password`, `423 locked` (+ `openAt`, `serverNow`), `404 not_found`. Přihlášená dílna, které box patří, obejde s `{ preview: true }` zámek i heslo. |
-| GET | `gifts/{code}/items/{itemId}/file?t={token}[&dl=1]` | PDF položky. Server znovu ověří token i časový zámek. |
+| POST | `gifts/{code}/open` | Tělo `{ password }` nebo `{ token }` (dříve vydaný token, aby příjemce nemusel heslo psát znovu). Vrací `{ gift, token, fileToken, fileTokenSeconds }`. `token` (60 dní) nahrazuje heslo, `fileToken` (10 minut) patří do adres souborů. `401 bad_password`, `423 locked` (+ `openAt`, `serverNow`), `404 not_found`. Přihlášená dílna, které box patří, obejde s `{ preview: true }` zámek i heslo. |
+| POST | `gifts/{code}/file-token` | Nový `{ fileToken, fileTokenSeconds }`. Hlavička `X-Gift-Token: {token}`. `401 bad_token`, `423 locked`. |
+| GET | `gifts/{code}/items/{itemId}/file?t={fileToken}[&dl=1]` | PDF položky. Server znovu ověří token i časový zámek. Dlouhodobý `token` tu neplatí. |
 | POST/DELETE | `gifts/{code}/subscribe` | `{ endpoint }` z `PushSubscription`: obdarovaný chce systémové upozornění, až dárek půjde rozbalit nebo až tvůrce zazvoní. Jen známé push služby, jinak `400 bad_endpoint`. `503 push_off`. |
 | GET | `gifts/{code}?poll=1` | Totéž co meta, ale nepočítá se jako návštěva. Čekající stránka se tak každých 20 s ptá na `ringAt`. |
-| GET | `gifts/{code}/photo?t={token}` | Fotka boxu (JPEG/PNG/WebP). Stejná kontrola tokenu a zámku. V `open` je jen `gift.photo = { caption, frame, w, h }`, id souboru se nezveřejňuje. |
+| GET | `gifts/{code}/clip?t={fileToken}` | Hlasový nebo video vzkaz tvůrce. |
+| GET | `gifts/{code}/photo?t={fileToken}` | Fotka boxu (JPEG/PNG/WebP). Stejná kontrola tokenu a zámku. V `open` je jen `gift.photo = { caption, frame, w, h }`, id souboru se nezveřejňuje. |
 
 `gift` = `{ code, title, message, signature, items: [{ id, name, description, file: { name, size } | null }] }`
 
@@ -24,9 +26,9 @@ Přihlášení drží HttpOnly cookie `xd_ws` (rok). Bez ní vrací chráněné 
 | Metoda | Cesta | Popis |
 |---|---|---|
 | GET | `push/inbox?e={endpoint}` | Text posledního upozornění pro daný odběr (service worker po prázdném pushi). |
-| GET/POST | `cron` | Pošle upozornění boxům, kterým právě nastal čas odemčení. `Authorization: Bearer CRON_SECRET` nebo `?key=CRON_SECRET` (když je `CRON_SECRET` nastavený). Vrátí `{ ok, sent }`. |
+| GET/POST | `cron` | Pošle upozornění boxům, kterým právě nastal čas odemčení. `Authorization: Bearer CRON_SECRET` nebo `?key=CRON_SECRET` (když je `CRON_SECRET` nastavený). Vrátí `{ ok, sent, unsealed }` (`unsealed` = kolik starších souborů ještě čeká na zašifrování). |
 | GET | `info` | `{ mail, signupCode, push }` (`push` = veřejný VAPID klíč nebo `null`): jestli server posílá e-maily a jestli zakládání chce kód. Bez přihlášení. |
-| POST | `workshop` | Založí dílnu. Tělo `{ name?, email?, signupCode? }` (`signupCode` jen pokud je nastavený `SIGNUP_CODE`). Vrátí `{ workshop, mailed }` včetně `key` a přihlásí. `mailed` = odešel uvítací e-mail s odkazem. `400 bad_email`, `403 bad_signup_code`. |
+| POST | `workshop` | Založí dílnu. Tělo `{ name?, email?, theme?, signupCode? }` (`signupCode` jen pokud je nastavený `SIGNUP_CODE`). Vrátí `{ workshop, mailed }` včetně `key` a přihlásí. `mailed` = odešel uvítací e-mail s odkazem. `400 bad_email`, `403 bad_signup_code`. |
 | POST | `workshop/recover` | `{ email }`: pošle jeden e-mail s odkazy do všech dílen s touto adresou, nejvýš jednou za minutu. Odpověď je vždy `{ ok: true }`, ať adresa dílnu má, nebo ne. `400 bad_email`, `503 mail_off`. Bez přihlášení. |
 | POST | `workshop/login` | `{ key }` z tajného odkazu `…/dilna#klic=KEY`. Přihlásí, vrátí `{ workshop }`. `401 bad_key`. |
 | POST | `workshop/logout` | Odhlásí toto zařízení. |
@@ -56,6 +58,16 @@ Vyžadují přihlášenou dílnu. Cizí box nebo PDF vrací `404`, jako by neexi
 | POST | `admin/files` | tělo = surové PDF nebo obrázek (`application/octet-stream`), hlavička `X-File-Name` (URL-encoded), u obrázku volitelně `X-Image-Width` / `X-Image-Height`. Typ server pozná z prvních bajtů (PDF, JPEG, PNG, WebP; nic jiného, ani SVG). Vrátí `{ id, name, size, type, w, h }`. `415 bad_type`, `413 too_large` / `413 quota` |
 | GET | `admin/files/{id}` | náhled PDF nebo fotky pro dílnu |
 
+## Jak jsou data uložená
+
+Všechno níže je na disku i v Redisu zašifrované (`server/storage/sealed.js`, stejně v `php/api.php`):
+
+- Klíče: `šifrovací = HMAC-SHA256(APP_SECRET, "xd-data-enc-v1")`, `otiskový = HMAC-SHA256(APP_SECRET, "xd-data-id-v1")`.
+- `otisk(druh, hodnota)` = prvních 32 písmen a číslic z base64url(`HMAC-SHA256(otiskový, "druh|hodnota")`). Kód dárku se ukládá jako `otisk("gift", kód)`.
+- Záznam: `{ …id, x }`, kde `x = base64(iv12 | tag16 | AES-256-GCM(JSON))`. K záznamu ho váže AAD: `gift|<otisk>`, `workshop|<id>`, `file|<id>`, `open|<otisk>`, `sub|<scope>|<hash>`, `inbox|<hash>`.
+- Soubor: `iv12 | tag16 | AES-256-GCM(obsah)`, AAD `body|<id>`, na disku `files/<id>.bin`.
+- Značka `.sealed` (v Redisu `<prefix>sealed`) = `v1.<otisk("check", "key")>`, s `+files` po převodu všech starších souborů. Nesedí-li, API vrací `500 wrong_secret`.
+
 ## Uložená dílna
 
 ```json
@@ -71,7 +83,7 @@ Vyžadují přihlášenou dílnu. Cizí box nebo PDF vrací `404`, jako by neexi
 }
 ```
 
-Index e-mailů pro přístup e-mailem: `sha256("email|" + email.toLowerCase())` → seznam id dílen (soubory `emails/<hash>.json`, v Redisu hash `<prefix>emails`).
+Index e-mailů pro přístup e-mailem: `otisk("mail", sha256("email|" + email.toLowerCase()))` → seznam id dílen (soubory `emails/<otisk>.json`, v Redisu hash `<prefix>emails`).
 
 Klíč šifruje AES-256-GCM s klíčem `sha256("xd-key-enc|" + APP_SECRET)`. Formát je stejný v Node i PHP.
 Přihlašovací cookie = `<id>.<exp>.<HMAC(APP_SECRET, "ws|id|keyHash[0..16]|exp")>`, takže výměna klíče zneplatní všechna starší přihlášení.

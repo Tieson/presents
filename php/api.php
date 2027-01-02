@@ -6,9 +6,11 @@
  * /dilna#klic=<key> is the only way in. Stored: sha256(key) to find the workshop, and an
  * AES-256-GCM copy so the owner can see the link again (same format as server/security.js).
  *
- * Data: JSON files in DATA_DIR
- *   workshops/<id>.json   keys/<sha256>.json   gifts/<code>.json   files/<id>.pdf + <id>.json
- *   emails/<sha256>.json  (workshops saved with an e-mail address, for access by e-mail; <sha256>.sent = when one last went out)
+ * Data: JSON files in DATA_DIR, encrypted with a key derived from APP_SECRET (same format as server/storage/sealed.js,
+ * where it is explained): a record keeps only its ids and a ciphertext in `x`, <box> is a pseudonym of the gift code.
+ *   workshops/<id>.json   keys/<sha256>.json   gifts/<box>.json   files/<id>.bin + <id>.json
+ *   emails/<hash>.json    (workshops saved with an e-mail address, for access by e-mail; <hash>.sent = when one last went out)
+ *   .sealed               says the data is encrypted and with which key
  *
  * E-mails (optional): SMTP_HOST + MAIL_FROM + APP_URL in config.php, see config.sample.php.
  */
@@ -53,7 +55,8 @@ $RING_GAP = (int) cfg($config, 'RING_GAP_SECONDS', 60);
 
 const WS_COOKIE = 'xd_ws';
 const WS_TTL = 31536000;     // stays signed in on a device for a year
-const GIFT_TTL = 5184000;    // 60 days
+const GIFT_TTL = 5184000;    // 60 days: this browser unwrapped the box and needn't ask for the password again
+const FILE_TTL = 600;        // 10 minutes: what may stand in the address of a file
 const MAX_ITEMS = 50;
 const PBKDF2_ITER = 210000;
 
@@ -270,23 +273,46 @@ function read_all(string $dir): array {
     return $out;
 }
 
-function get_workshop($id): ?array { global $WORKSHOPS; return safe_name($id) ? read_json_file("$WORKSHOPS/$id.json") : null; }
-function put_workshop(array $w): void { global $WORKSHOPS; write_atomic("$WORKSHOPS/{$w['id']}.json", enc($w)); }
+/* encryption at rest: AES-256-GCM, iv[12] | tag[16] | ciphertext. $aad says what the data belongs to and must match when reading. */
+$ENC_KEY = hash_hmac('sha256', 'xd-data-enc-v1', $SECRET, true);
+$ID_KEY = hash_hmac('sha256', 'xd-data-id-v1', $SECRET, true);
+function seal(string $aad, string $plain): string {
+    global $ENC_KEY;
+    $iv = random_bytes(12); $tag = '';
+    $ct = openssl_encrypt($plain, 'aes-256-gcm', $ENC_KEY, OPENSSL_RAW_DATA, $iv, $tag, $aad, 16);
+    if ($ct === false) throw new RuntimeException('Data se nepodařilo zašifrovat.');
+    return $iv . $tag . $ct;
+}
+function unseal(string $aad, string $raw): string {
+    global $ENC_KEY;
+    $out = strlen($raw) < 28 ? false : openssl_decrypt(substr($raw, 28), 'aes-256-gcm', $ENC_KEY, OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, 12, 16), $aad);
+    if ($out === false) throw new RuntimeException("Data ($aad) nejdou rozšifrovat.");
+    return $out;
+}
+function close_rec(string $aad, array $v): string { return base64_encode(seal($aad, json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES))); }
+function open_rec(string $aad, ?array $rec): ?array { return empty($rec['x']) ? null : json_decode(unseal($aad, (string) base64_decode($rec['x'])), true); }
+/** What stands for a gift code (or the hash of an e-mail address) in the stored data */
+function pseudonym(string $kind, string $v): string {
+    global $ID_KEY;
+    return substr((string) preg_replace('/[^A-Za-z0-9]/', '', hmac($ID_KEY, "$kind|$v")), 0, 32);
+}
+function gid(string $code): string { return pseudonym('gift', $code); }
+
+function get_workshop($id): ?array { global $WORKSHOPS; return safe_name($id) ? open_rec("workshop|$id", read_json_file("$WORKSHOPS/$id.json")) : null; }
+function put_workshop(array $w): void { global $WORKSHOPS; write_atomic("$WORKSHOPS/{$w['id']}.json", enc(['id' => $w['id'], 'x' => close_rec("workshop|{$w['id']}", $w)])); }
 function delete_workshop(string $id): void { global $WORKSHOPS; if (safe_name($id)) @unlink("$WORKSHOPS/$id.json"); }
 function get_key_owner(string $hash): ?string { global $KEYS; $v = safe_name($hash) ? read_json_file("$KEYS/$hash.json") : null; return $v['id'] ?? null; }
 function set_key_owner(string $hash, string $id): void { global $KEYS; write_atomic("$KEYS/$hash.json", json_encode(['id' => $id])); }
 function delete_key_owner(string $hash): void { global $KEYS; if (safe_name($hash)) @unlink("$KEYS/$hash.json"); }
-function get_email_owners(string $hash): array { global $EMAILS; $v = safe_name($hash) ? read_json_file("$EMAILS/$hash.json") : null; return $v['ids'] ?? []; }
+function email_file(string $hash): string { global $EMAILS; return "$EMAILS/" . pseudonym('mail', $hash); }
+function get_email_owners(string $hash): array { $v = read_json_file(email_file($hash) . '.json'); return $v['ids'] ?? []; }
 function set_email_owners(string $hash, array $ids): void {
-    global $EMAILS;
-    if (!safe_name($hash)) return;
-    if ($ids) write_atomic("$EMAILS/$hash.json", json_encode(['ids' => array_values($ids)])); else @unlink("$EMAILS/$hash.json");
-    if (!$ids) @unlink("$EMAILS/$hash.sent");
+    $f = email_file($hash);
+    if ($ids) write_atomic("$f.json", json_encode(['ids' => array_values($ids)])); else { @unlink("$f.json"); @unlink("$f.sent"); }
 }
 /** True for one caller only, then not again until the gap is over (an access e-mail to this address) */
 function claim_mail(string $hash, int $gap): bool {
-    global $EMAILS;
-    $fp = safe_name($hash) ? @fopen("$EMAILS/$hash.sent", 'c+') : false;
+    $fp = @fopen(email_file($hash) . '.sent', 'c+');
     if (!$fp) return false;
     flock($fp, LOCK_EX);
     $free = microtime(true) - (float) stream_get_contents($fp) >= $gap;
@@ -294,30 +320,32 @@ function claim_mail(string $hash, int $gap): bool {
     flock($fp, LOCK_UN); fclose($fp);
     return $free;
 }
-function release_mail(string $hash): void { global $EMAILS; if (safe_name($hash)) @unlink("$EMAILS/$hash.sent"); }
+function release_mail(string $hash): void { @unlink(email_file($hash) . '.sent'); }
 
-function get_gift($code): ?array { global $GIFTS; return safe_name($code) ? with_defaults(read_json_file("$GIFTS/$code.json")) : null; }
-function put_gift(array $g): void { global $GIFTS; write_atomic("$GIFTS/{$g['code']}.json", enc($g)); }
-function delete_gift(string $code): void { global $GIFTS, $STATS, $OPENS; if (safe_name($code)) { @unlink("$GIFTS/$code.json"); @unlink("$STATS/$code.json"); @unlink("$OPENS/$code.jsonl"); } }
+function gift_by_id(string $id): ?array { global $GIFTS; return safe_name($id) ? with_defaults(open_rec("gift|$id", read_json_file("$GIFTS/$id.json"))) : null; }
+function get_gift($code): ?array { return is_string($code) ? gift_by_id(gid($code)) : null; }
+function put_gift(array $g): void { global $GIFTS; $id = gid($g['code']); write_atomic("$GIFTS/$id.json", enc(['code' => $id, 'owner' => $g['owner'] ?? null, 'x' => close_rec("gift|$id", $g)])); }
+function delete_gift(string $code): void { drop_gift_files(gid($code)); }
+function drop_gift_files(string $id): void { global $GIFTS, $STATS, $OPENS; if (safe_name($id)) { @unlink("$GIFTS/$id.json"); @unlink("$STATS/$id.json"); @unlink("$OPENS/$id.jsonl"); } }
 
 /* views / unwraps of a box, kept apart so a visit never overwrites the creator's edit */
 const EMPTY_STATS = ['views' => 0, 'opens' => 0, 'firstViewAt' => null, 'lastViewAt' => null, 'firstOpenAt' => null, 'lastOpenAt' => null];
 function get_stats(string $code): array {
     global $STATS;
-    $s = safe_name($code) ? read_json_file("$STATS/$code.json") : null;
+    $s = read_json_file("$STATS/" . gid($code) . '.json');
     return array_merge(EMPTY_STATS, is_array($s) ? $s : []);
 }
 function bump_stats(string $code, string $kind): int {
     global $STATS;
-    if (!safe_name($code)) return 0;
-    $fp = @fopen("$STATS/$code.lock", 'c');
+    $f = "$STATS/" . gid($code);
+    $fp = @fopen("$f.lock", 'c');
     if ($fp) flock($fp, LOCK_EX);
     $s = get_stats($code);
     $at = now_iso();
     if ($kind === 'open') { $s['opens']++; $s['firstOpenAt'] = $s['firstOpenAt'] ?? $at; $s['lastOpenAt'] = $at; }
     else { $s['views']++; $s['firstViewAt'] = $s['firstViewAt'] ?? $at; $s['lastViewAt'] = $at; }
-    write_atomic("$STATS/$code.json", json_encode($s));
-    if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink("$STATS/$code.lock"); }
+    write_atomic("$f.json", json_encode($s));
+    if ($fp) { flock($fp, LOCK_UN); fclose($fp); @unlink("$f.lock"); }
     return $kind === 'open' ? $s['opens'] : $s['views'];   // the new count (1 = the very first)
 }
 
@@ -335,17 +363,17 @@ function client_ip(): string {
 /** $via: "password" | "token" (this browser unwrapped it before) | "none" */
 function log_open(string $code, string $via): void {
     global $OPENS;
-    if (!safe_name($code)) return;
     $line = function ($v, int $max) { return mb_substr(trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', mb_convert_encoding((string) $v, 'UTF-8', 'UTF-8'))), 0, $max, 'UTF-8'); };
-    $entry = json_encode([
+    $id = gid($code);
+    $entry = json_encode(['x' => close_rec("open|$id", [
         'at' => now_iso(),
         'ip' => $line(client_ip(), 45),
         'place' => '',
         'ua' => $line($_SERVER['HTTP_USER_AGENT'] ?? '', 400),
         'lang' => $line(preg_split('/[,;]/', (string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''))[0], 20),
         'via' => $via,
-    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $file = "$OPENS/$code.jsonl";
+    ])], JSON_UNESCAPED_SLASHES);
+    $file = "$OPENS/$id.jsonl";
     if (@file_put_contents($file, $entry . "\n", FILE_APPEND | LOCK_EX) === false) { error_log('Záznam rozbalení se nepodařilo uložit.'); return; }
     clearstatcache(true, $file);
     if (filesize($file) > OPENS_KEPT * 1500) write_atomic($file, implode("\n", array_slice(file($file, FILE_IGNORE_NEW_LINES), -OPENS_KEPT)) . "\n");   // now and then cut off the oldest
@@ -353,21 +381,109 @@ function log_open(string $code, string $via): void {
 /** newest first */
 function list_opens(string $code): array {
     global $OPENS;
-    $file = "$OPENS/$code.jsonl";
-    if (!safe_name($code) || !is_file($file)) return [];
-    $rows = array_map(function ($l) { return json_decode($l, true); }, array_slice(file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES), -OPENS_KEPT));
+    $id = gid($code);
+    $file = "$OPENS/$id.jsonl";
+    if (!is_file($file)) return [];
+    $rows = array_map(function ($l) use ($id) { return open_rec("open|$id", json_decode($l, true)); }, array_slice(file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES), -OPENS_KEPT));
     return array_values(array_reverse(array_filter($rows, 'is_array')));
 }
 function gifts_by_owner(string $owner): array {
     global $GIFTS;
-    return array_values(array_map('with_defaults', array_filter(read_all($GIFTS), function ($g) use ($owner) { return ($g['owner'] ?? null) === $owner; })));
+    $mine = array_filter(read_all($GIFTS), function ($g) use ($owner) { return ($g['owner'] ?? null) === $owner; });
+    return array_values(array_map(function ($rec) { return with_defaults(open_rec("gift|{$rec['code']}", $rec)); }, $mine));
 }
-function file_meta($id): ?array { global $FILES; return safe_name($id) ? read_json_file("$FILES/$id.json") : null; }
+function file_meta($id): ?array { global $FILES; return safe_name($id) ? open_rec("file|$id", read_json_file("$FILES/$id.json")) : null; }
 function files_by_owner(string $owner): array {
     global $FILES;
-    return array_values(array_filter(read_all($FILES), function ($f) use ($owner) { return ($f['owner'] ?? null) === $owner; }));
+    $mine = array_filter(read_all($FILES), function ($f) use ($owner) { return ($f['owner'] ?? null) === $owner; });
+    return array_values(array_map(function ($rec) { return open_rec("file|{$rec['id']}", $rec); }, $mine));
 }
-function delete_file(string $id): void { global $FILES; if (safe_name($id)) { @unlink("$FILES/$id.pdf"); @unlink("$FILES/$id.json"); } }
+function save_file(array $meta, string $buf): void {
+    global $FILES;
+    $id = $meta['id'];
+    write_atomic("$FILES/$id.bin", seal("body|$id", $buf));
+    write_atomic("$FILES/$id.json", enc(['id' => $id, 'owner' => $meta['owner'], 'x' => close_rec("file|$id", $meta)]));
+}
+function read_file_body($id): ?string {
+    global $FILES;
+    if (!safe_name($id)) return null;
+    if (is_file("$FILES/$id.bin")) return unseal("body|$id", (string) file_get_contents("$FILES/$id.bin"));
+    return is_file("$FILES/$id.pdf") ? (string) file_get_contents("$FILES/$id.pdf") : null;      // from before encryption, see seal_old_data()
+}
+function delete_file(string $id): void { global $FILES; if (safe_name($id)) foreach (['bin', 'pdf', 'json'] as $ext) @unlink("$FILES/$id.$ext"); }
+
+/**
+ * First contact with the data: is it ours to read? Data saved before encryption existed is converted here, once;
+ * other requests wait. An original is deleted only after its encrypted copy has been read back and matches.
+ */
+function seal_old_data(): void {
+    global $DATA_DIR, $GIFTS, $FILES, $WORKSHOPS, $EMAILS, $STATS, $OPENS, $DUE, $SUBS, $INBOX;
+    $mark = 'v1.' . pseudonym('check', 'key');
+    $state = function () use ($DATA_DIR, $mark): string {
+        $m = is_file("$DATA_DIR/.sealed") ? trim((string) file_get_contents("$DATA_DIR/.sealed")) : '';
+        if ($m !== '' && explode('+', $m)[0] !== $mark) fail(500, 'wrong_secret', 'Data jsou zašifrovaná jiným APP_SECRET, než má tenhle server. Vrať původní hodnotu.');
+        return $m;
+    };
+    if ($state() === "$mark+files") return;
+    $lock = fopen("$DATA_DIR/.sealing", 'c');
+    flock($lock, LOCK_EX);
+    $m = $state();
+    $same = function (string $what, $a, $b): void { if ($a != $b) throw new RuntimeException("Převod na šifrovaná data: $what se po uložení liší, původní zůstává."); };
+    @set_time_limit(0);
+    if ($m === '') {
+        $subs = function (string $from, string $to) use ($SUBS): void {       // $from, $to: "g-<box>" | "w-<workshop id>"
+            $all = read_json_file("$SUBS/$from.json");
+            if (!$all) return;
+            foreach ($all as $h => $sub) if (empty($sub['x'])) $all[$h] = ['x' => close_rec('sub|' . substr_replace($to, ':', 1, 1) . "|$h", $sub)];
+            write_atomic("$SUBS/$to.json", json_encode($all));
+            if ($from !== $to) @unlink("$SUBS/$from.json");
+        };
+        foreach (read_all($WORKSHOPS) as $w) {
+            if (empty($w['x'])) { put_workshop($w); $same('dílna', $w, get_workshop($w['id'])); }
+            $subs("w-{$w['id']}", "w-{$w['id']}");
+        }
+        foreach (read_all($GIFTS) as $g) {
+            if (!empty($g['x'])) continue;
+            $code = $g['code']; $id = gid($code);
+            drop_gift_files($id);                                             // half a copy from an interrupted run
+            if (is_file("$STATS/$code.json")) copy("$STATS/$code.json", "$STATS/$id.json");
+            if (is_file("$OPENS/$code.jsonl")) {
+                $rows = array_filter(array_map(function ($l) { return json_decode($l, true); }, file("$OPENS/$code.jsonl", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)), 'is_array');
+                write_atomic("$OPENS/$id.jsonl", implode('', array_map(function ($e) use ($id) { return json_encode(['x' => close_rec("open|$id", $e)], JSON_UNESCAPED_SLASHES) . "\n"; }, $rows)));
+            }
+            if (is_file("$DUE/$code")) copy("$DUE/$code", "$DUE/$id");
+            $subs("g-$code", "g-$id");
+            put_gift($g);
+            $same('dárek', with_defaults($g), get_gift($code));
+            drop_gift_files($code);
+            @unlink("$DUE/$code");
+        }
+        foreach (glob("$EMAILS/*.json") ?: [] as $f) {
+            $h = basename($f, '.json');
+            if (strlen($h) !== 64) continue;                                  // sha256 = the old, unkeyed hash
+            set_email_owners($h, read_json_file($f)['ids'] ?? []);
+            @unlink($f); @unlink("$EMAILS/$h.sent");
+        }
+        foreach (glob("$INBOX/*.json") ?: [] as $f) @unlink($f);              // texts of notifications already shown
+        foreach (read_all($FILES) as $f) {
+            if (!empty($f['x'])) continue;
+            $id = $f['id']; $body = read_file_body($id);
+            if ($body === null) { error_log("Šifrování souborů: soubor $id v úložišti chybí."); $body = ''; }
+            save_file($f, $body);
+            $same('soubor', [$f, $body], [file_meta($id), read_file_body($id)]);
+            @unlink("$FILES/$id.pdf");
+        }
+    }
+    foreach (read_all($FILES) as $f) {                                         // converted half-way by the Node version
+        if (empty($f['plain'])) continue;
+        $id = $f['id']; $meta = file_meta($id); $body = (string) read_file_body($id);
+        save_file($meta, $body);
+        $same('soubor', $body, read_file_body($id));
+        @unlink("$FILES/$id.pdf");
+    }
+    write_atomic("$DATA_DIR/.sealed", "$mark+files");
+    flock($lock, LOCK_UN); fclose($lock); @unlink("$DATA_DIR/.sealing");
+}
 /* ---------- views ---------- */
 
 function admin_view(array $g): array {
@@ -415,45 +531,30 @@ function public_gift(array $g): array {
 function gift_scope(array $g): string {
     return 'gift|' . $g['code'] . '|' . (!empty($g['passwordHash']) ? substr($g['passwordHash'], -16) : 'none');
 }
-function send_image(array $m): void {
-    global $FILES;
-    $path = "$FILES/{$m['id']}.pdf";       // every upload keeps the .pdf name, `type` says what it is
-    if (!safe_name($m['id']) || !is_file($path) || !in_array(file_type($m), IMAGE_TYPES, true)) fail(404, 'not_found', 'Fotka nenalezena.');
-    header('Content-Type: ' . file_type($m));
-    header('Content-Length: ' . filesize($path));
-    header('Content-Disposition: inline');
-    header('Cache-Control: private, no-store');
-    header('X-Content-Type-Options: nosniff');
-    header("Content-Security-Policy: default-src 'none'; sandbox");
-    readfile($path);
+function file_scope(array $g): string { return 'file|' . gift_scope($g); }
+function file_token(array $g): array { global $SECRET; return ['fileToken' => sign_token($SECRET, file_scope($g), FILE_TTL), 'fileTokenSeconds' => FILE_TTL]; }
+
+/** Uploaded files: never cached, never shown inside someone else's page */
+function send_file(string $body, string $type, array $headers): void {
+    foreach (array_merge([
+        "Content-Type: $type", 'Content-Length: ' . strlen($body), 'Cache-Control: private, no-store', 'X-Content-Type-Options: nosniff',
+        'Cross-Origin-Resource-Policy: same-origin', 'Referrer-Policy: no-referrer',
+    ], $headers) as $h) header($h);
+    echo $body;
     exit;
 }
-function send_media(?array $m, string $what): void {
-    global $FILES;
-    $path = $m ? "$FILES/{$m['id']}.pdf" : '';
-    if (!$m || !safe_name($m['id']) || !is_file($path) || !is_media($m)) fail(404, 'not_found', "$what nenalezen" . ($what === 'Video' ? 'o.' : '.'));
-    header('Content-Type: ' . file_type($m));
-    header('Content-Length: ' . filesize($path));
-    header('Content-Disposition: inline');
-    header('Cache-Control: private, no-store');
-    header('X-Content-Type-Options: nosniff');
-    header("Content-Security-Policy: default-src 'none'; sandbox");
-    readfile($path);
-    exit;
+/** a photo or a recording */
+function send_media(?array $m, string $missing): void {
+    $body = $m ? read_file_body($m['id']) : null;
+    if ($body === null || file_type($m) === 'application/pdf') fail(404, 'not_found', $missing);
+    send_file($body, file_type($m), ['Content-Disposition: inline', "Content-Security-Policy: default-src 'none'; sandbox"]);
 }
 function send_pdf(string $id, string $name, bool $download): void {
-    global $FILES;
-    $path = "$FILES/$id.pdf";
-    if (!safe_name($id) || !is_file($path)) fail(404, 'not_found', 'Soubor nenalezen.');
+    $body = read_file_body($id);
+    if ($body === null) fail(404, 'not_found', 'Soubor nenalezen.');
     $safe = str_replace(["\r", "\n", '"'], '', $name ?: 'poukaz.pdf');
     $ascii = preg_replace('/[^\x20-\x7e]/', '', iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $safe) ?: '') ?: 'poukaz.pdf';
-    header('Content-Type: application/pdf');
-    header('Content-Length: ' . filesize($path));
-    header('Content-Disposition: ' . ($download ? 'attachment' : 'inline') . '; filename="' . $ascii . "\"; filename*=UTF-8''" . rawurlencode($safe));
-    header('Cache-Control: private, no-store');
-    header('X-Content-Type-Options: nosniff');
-    readfile($path);
-    exit;
+    send_file($body, 'application/pdf', ['Content-Disposition: ' . ($download ? 'attachment' : 'inline') . '; filename="' . $ascii . "\"; filename*=UTF-8''" . rawurlencode($safe)]);
 }
 
 
@@ -527,9 +628,12 @@ function index_email(string $id, string $old, string $new): void {
 }
 
 /** Same wording as server/mail.js */
-function link_message(string $kind, string $name, string $link): array {
+const SHOP = ['christmas' => 'Ježíškova dílna', 'birthday' => 'Narozeninová dílna', 'wedding' => 'Svatební dílna', 'general' => 'Dárková dílna'];
+const BYE = 'Ať ti jde balení od ruky';
+function link_message(string $kind, string $name, string $link, string $theme = 'general'): array {
+    $shop = SHOP[$theme] ?? SHOP['general'];
     $subject = [
-        'welcome' => "Tvoje Ježíškova dílna „{$name}“",
+        'welcome' => "Tvoje {$shop} „{$name}“",
         'link' => "Odkaz do dílny „{$name}“",
         'recover' => "Odkaz do dílny „{$name}“",
         'rotated' => "Nový odkaz do dílny „{$name}“",
@@ -543,8 +647,8 @@ function link_message(string $kind, string $name, string $link): array {
     $foot = $kind === 'recover'
         ? 'Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane.'
         : 'Kdo má odkaz, může dárky upravovat, tak ho nikomu nepřeposílej.';
-    $text = "Ahoj,\n\n{$lead}\n\n{$link}\n\n{$foot}\n\nVeselé Vánoce\nJežíškova dílna\n";
-    return [$subject, $text, link_html($name, $lead, link_rows($link, '24px 32px'), $foot)];
+    $text = "Ahoj,\n\n{$lead}\n\n{$link}\n\n{$foot}\n\n" . BYE . "\n{$shop}\n";
+    return [$subject, $text, link_html($shop, $name, $lead, link_rows($link, '24px 32px'), $foot)];
 }
 function esc_html(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
 function link_rows(string $link, string $pad): string {
@@ -553,22 +657,22 @@ function link_rows(string $link, string $pad): string {
         . '</td></tr>'
         . '<tr><td style="padding:0 32px;font:12px/1.5 \'Courier New\',monospace;color:#b7b29a;word-break:break-all;text-align:center">' . esc_html($link) . '</td></tr>';
 }
-function link_html(string $heading, string $lead, string $rows, string $foot): string {
+function link_html(string $shop, string $heading, string $lead, string $rows, string $foot): string {
     return '<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">'
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#05140e;padding:32px 12px"><tr><td align="center">'
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#0b241a;border:1px solid #d6b26a;font-family:Georgia,\'Times New Roman\',serif;color:#f3ead6">'
         . '<tr><td style="padding:36px 32px 8px;text-align:center">'
-        . '<p style="margin:0;font:12px/1 Arial,sans-serif;letter-spacing:4px;text-transform:uppercase;color:#d6b26a">Ježíškova dílna</p>'
+        . '<p style="margin:0;font:12px/1 Arial,sans-serif;letter-spacing:4px;text-transform:uppercase;color:#d6b26a">' . $shop . '</p>'
         . '<h1 style="margin:14px 0 0;font-weight:normal;font-style:italic;font-size:30px;line-height:1.15;color:#f6e3ad">' . esc_html($heading) . '</h1>'
         . '</td></tr>'
         . '<tr><td style="padding:18px 32px 0;font:16px/1.55 Arial,sans-serif;color:#e8e0cc">Ahoj,<br>' . esc_html($lead) . '</td></tr>'
         . $rows
-        . '<tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">' . esc_html($foot) . '<br><br>Veselé Vánoce<br>Ježíškova dílna</td></tr>'
+        . '<tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">' . esc_html($foot) . '<br><br>' . BYE . '<br>' . $shop . '</td></tr>'
         . '</table></td></tr></table></body></html>';
 }
-/** Every workshop saved with the address in one message. items: [[name, link, gifts, createdAt]] */
+/** Every workshop saved with the address in one message. items: [[name, link, theme, gifts, createdAt]] */
 function access_message(array $items): array {
-    if (count($items) === 1) return link_message('recover', $items[0]['name'], $items[0]['link']);
+    if (count($items) === 1) return link_message('recover', $items[0]['name'], $items[0]['link'], $items[0]['theme']);
     $lead = 'někdo (nejspíš ty) požádal o přístup k dílnám s touhle e-mailovou adresou. Každá má svůj odkaz:';
     $foot = 'Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane.';
     // several workshops often share the default name, so say what tells them apart
@@ -577,14 +681,14 @@ function access_message(array $items): array {
         $d = (new DateTime($w['createdAt']))->setTimezone(new DateTimeZone('Europe/Prague'))->format('j. n. Y');
         return ($n ? $n . ' ' . ($n === 1 ? 'dárek' : ($n < 5 ? 'dárky' : 'dárků')) : 'zatím bez dárků') . ", založená {$d}";
     };
-    $list = []; $rows = '';
+    $list = []; $rows = ''; $shop = SHOP['general'];
     foreach ($items as $w) {
         $list[] = "{$w['name']} ({$about($w)})\n{$w['link']}";
         $rows .= '<tr><td style="padding:28px 32px 0;text-align:center"><span style="font-style:italic;font-size:22px;line-height:1.2;color:#f6e3ad">' . esc_html($w['name']) . '</span><br>'
             . '<span style="font:13px/1.6 Arial,sans-serif;color:#b7b29a">' . esc_html($about($w)) . '</span></td></tr>' . link_rows($w['link'], '12px 32px');
     }
-    $text = "Ahoj,\n\n{$lead}\n\n" . implode("\n\n", $list) . "\n\n{$foot}\n\nVeselé Vánoce\nJežíškova dílna\n";
-    return ['Odkazy do tvých dílen (' . count($items) . ')', $text, link_html('Tvoje dílny', $lead, $rows, $foot)];
+    $text = "Ahoj,\n\n{$lead}\n\n" . implode("\n\n", $list) . "\n\n{$foot}\n\n" . BYE . "\n{$shop}\n";
+    return ['Odkazy do tvých dílen (' . count($items) . ')', $text, link_html($shop, 'Tvoje dílny', $lead, $rows, $foot)];
 }
 
 /** "=?UTF-8?B?…?=" words, split on character boundaries so no line gets too long */
@@ -705,7 +809,7 @@ function mail_link(array $w, string $kind, ?string $key = null): bool {
     $k = $key ?? decrypt_str($SECRET, $w['keyEnc'] ?? '');
     if (!$k) return false;
     try {
-        send_mail((string) $w['email'], link_message($kind, (string) $w['name'], $MAIL['appUrl'] . '/dilna#klic=' . $k));
+        send_mail((string) $w['email'], link_message($kind, (string) $w['name'], $MAIL['appUrl'] . '/dilna#klic=' . $k, theme_of($w['theme'] ?? null)));
     } catch (Throwable $e) {
         error_log("E-mail ({$kind}) se nepodařilo odeslat: " . $e->getMessage());
         return false;
@@ -730,7 +834,7 @@ function mail_access(string $email): void {
     if (!claim_mail($h, (int) $MAIL['gap'])) return;                       // one such e-mail per address per minute
     try {
         $items = array_map(function (array $x) use ($MAIL): array {
-            return ['name' => (string) $x[0]['name'], 'link' => $MAIL['appUrl'] . '/dilna#klic=' . $x[1], 'gifts' => count(gifts_by_owner($x[0]['id'])), 'createdAt' => (string) $x[0]['createdAt']];
+            return ['name' => (string) $x[0]['name'], 'link' => $MAIL['appUrl'] . '/dilna#klic=' . $x[1], 'theme' => theme_of($x[0]['theme'] ?? null), 'gifts' => count(gifts_by_owner($x[0]['id'])), 'createdAt' => (string) $x[0]['createdAt']];
         }, $mine);
         usort($items, function (array $a, array $b): int { return strcmp($b['createdAt'], $a['createdAt']); });
         send_mail((string) $mine[0][0]['email'], access_message($items));
@@ -792,12 +896,14 @@ function push_knock(string $endpoint): string {
     return $status >= 200 && $status < 300 ? 'ok' : 'error';
 }
 
-function scope_file(string $scope): string { global $SUBS; return "$SUBS/" . str_replace(':', '-', $scope) . '.json'; }
+function sub_scope(string $scope): string { return strpos($scope, 'g:') === 0 ? 'g:' . gid(substr($scope, 2)) : $scope; }
+function scope_file(string $scope): string { global $SUBS; return "$SUBS/" . str_replace(':', '-', sub_scope($scope)) . '.json'; }
+/** hash → { x: encrypted subscription } */
 function list_subs(string $scope): array { $all = read_json_file(scope_file($scope)); return is_array($all) ? $all : []; }
 function add_sub(string $scope, string $hash, array $sub): void {
     $all = list_subs($scope);
     if (count($all) >= 20 && !isset($all[$hash])) array_shift($all);
-    $all[$hash] = $sub;
+    $all[$hash] = ['x' => close_rec('sub|' . sub_scope($scope) . "|$hash", $sub)];
     write_atomic(scope_file($scope), json_encode($all, JSON_UNESCAPED_SLASHES));
 }
 function remove_sub(string $scope, string $hash): void {
@@ -814,9 +920,10 @@ function push_all(string $scope, array $msg): int {
     global $PUSH, $INBOX;
     if (!$PUSH['enabled']) return 0;
     $ok = 0;
-    foreach (list_subs($scope) as $hash => $sub) {
+    foreach (list_subs($scope) as $hash => $rec) {
         $hash = (string) $hash;
-        if (safe_name($hash)) write_atomic("$INBOX/$hash.json", json_encode($msg + ['at' => now_iso()], JSON_UNESCAPED_UNICODE));
+        $sub = open_rec('sub|' . sub_scope($scope) . "|$hash", $rec);
+        if (safe_name($hash)) write_atomic("$INBOX/$hash.json", json_encode(['x' => close_rec("inbox|$hash", $msg + ['at' => now_iso()])]));
         $r = push_knock((string) ($sub['endpoint'] ?? ''));
         if ($r === 'gone') remove_sub($scope, $hash); elseif ($r === 'ok') $ok++;
     }
@@ -897,8 +1004,8 @@ function track(array $g, string $kind): void {
 }
 function set_due(string $code, ?int $ms): void {
     global $DUE;
-    if (!safe_name($code)) return;
-    if ($ms === null) @unlink("$DUE/$code"); else write_atomic("$DUE/$code", (string) $ms);
+    $f = "$DUE/" . gid($code);
+    if ($ms === null) @unlink($f); else write_atomic($f, (string) $ms);
 }
 /** Keeps the "notify at unlock" schedule in step with the box; returns the (maybe updated) box */
 function sync_due(?array $prev, array $next): array {
@@ -915,18 +1022,18 @@ function sync_due(?array $prev, array $next): array {
 function process_due(int $limit = 25): int {
     global $DUE;
     $sent = 0;
-    foreach (array_slice(scandir($DUE) ?: [], 0, 500) as $code) {
+    foreach (array_slice(scandir($DUE) ?: [], 0, 500) as $id) {
         if ($sent >= $limit) break;
-        if (!safe_name($code) || !is_file("$DUE/$code")) continue;
-        if ((int) @file_get_contents("$DUE/$code") > time() * 1000) continue;
-        $g = get_gift($code);
+        if (!safe_name($id) || !is_file("$DUE/$id")) continue;
+        if ((int) @file_get_contents("$DUE/$id") > time() * 1000) continue;
+        $g = gift_by_id($id);
         if ($g && is_locked($g)) continue;
-        $claim = "$DUE/$code." . bin2hex(random_bytes(4)) . '.claim';
-        if (!@rename("$DUE/$code", $claim)) continue;
+        $claim = "$DUE/$id." . bin2hex(random_bytes(4)) . '.claim';
+        if (!@rename("$DUE/$id", $claim)) continue;
         @unlink($claim);
         if (!$g || !empty($g['notifiedAt'])) continue;
         notify_recipient($g, 'unlocked');
-        $fresh = get_gift($code);
+        $fresh = gift_by_id($id);
         if ($fresh) { $fresh['notifiedAt'] = now_iso(); put_gift($fresh); }
         $sent++;
     }
@@ -999,7 +1106,7 @@ function sanitize_clip($raw, ?array $prev, string $owner): ?array {
 
 /* ---------- request ---------- */
 
-if (strlen($SECRET) < 16) fail(500, 'not_configured', 'Chybí APP_SECRET v config.php (aspoň 16 znaků). Podepisuje přihlášení a šifruje odkazy do dílen.');
+if (strlen($SECRET) < 16) fail(500, 'not_configured', 'Chybí APP_SECRET v config.php (aspoň 16 znaků). Podepisuje přihlášení a šifruje všechna data.');
 
 $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $path = (string) ($_GET['path'] ?? '');
@@ -1009,6 +1116,7 @@ $seg = array_map('rawurldecode', $seg);
 $MB = function (int $b): int { return (int) round($b / 1048576); };
 
 try {
+    seal_old_data();
     if (($seg[0] ?? '') !== 'cron') maybe_process_due();
 
     // CSRF guard: every state-changing call must come from our own pages (custom header)
@@ -1022,7 +1130,8 @@ try {
     /* the service worker asks what the last (empty) push was about */
     if (($seg[0] ?? '') === 'push' && ($seg[1] ?? '') === 'inbox' && $method === 'GET') {
         $ep = clean_endpoint($_GET['e'] ?? null);
-        $msg = $ep ? read_json_file("$INBOX/" . hash('sha256', $ep) . '.json') : null;
+        $h = hash('sha256', (string) $ep);
+        $msg = $ep ? open_rec("inbox|$h", read_json_file("$INBOX/$h.json")) : null;
         header('Cache-Control: no-store');
         send_json($msg ?: ['title' => 'Dárky', 'body' => 'Máš nové upozornění.', 'url' => '']);
     }
@@ -1033,7 +1142,7 @@ try {
             if (!hash_equals("Bearer $CRON_SECRET", $auth) && !hash_equals($CRON_SECRET, (string) ($_GET['key'] ?? ''))) fail(401, 'unauthorized', 'Špatný klíč pro cron.');
         }
         @touch("$DATA_DIR/.due-check");
-        send_json(['ok' => true, 'sent' => process_due(100)]);
+        send_json(['ok' => true, 'sent' => process_due(100), 'unsealed' => 0]);
     }
 
     /* ----- public: recipients ----- */
@@ -1042,6 +1151,14 @@ try {
         $g = $code ? get_gift($code) : null;
         if (!$g) fail(404, 'not_found', 'Dárek s tímto kódem neexistuje.');
         $isOwner = function () use ($g) { $w = current_workshop(); return $w && ($g['owner'] ?? null) === $w['id']; };
+        /** Only whoever holds a valid token for this box and the creator get past */
+        $guard = function (bool $ok) use ($g, $isOwner): void {
+            if ($isOwner()) return;
+            if (!$ok) fail(401, 'bad_token', 'Platnost odkazu vypršela. Otevři dárek znovu.');
+            if (is_locked($g)) fail(423, 'locked', 'Dárek ještě nejde rozbalit.');
+        };
+        $hasGiftToken = check_token($SECRET, gift_scope($g), $_SERVER['HTTP_X_GIFT_TOKEN'] ?? null);      // unwrapped in this browser
+        $hasFileToken = check_token($SECRET, file_scope($g), is_string($_GET['t'] ?? null) ? $_GET['t'] : null);   // the address of a file, lasts minutes
 
         if (count($seg) === 2 && $method === 'GET') {
             // ?poll=1: the waiting page checking for a ring – not a new visit
@@ -1076,8 +1193,10 @@ try {
                 if (is_locked($g)) fail(423, 'locked', 'Dárek ještě nejde rozbalit.', ['openAt' => $g['openAt'], 'serverNow' => now_iso()]);
             }
             if (!$preview && !$isOwner()) { log_open($g['code'], $via); track($g, 'open'); }
-            send_json(['gift' => public_gift($g), 'token' => $preview ? null : sign_token($SECRET, gift_scope($g), GIFT_TTL), 'preview' => $preview]);
+            send_json(['gift' => public_gift($g), 'token' => $preview ? null : sign_token($SECRET, gift_scope($g), GIFT_TTL), 'preview' => $preview] + file_token($g));
         }
+        // the page stays open longer than its file addresses last: a fresh token for them
+        if (count($seg) === 3 && $seg[2] === 'file-token' && $method === 'POST') { $guard($hasGiftToken); send_json(file_token($g)); }
         if (count($seg) === 3 && $seg[2] === 'subscribe' && ($method === 'POST' || $method === 'DELETE')) {
             $ep = clean_endpoint(body_json()['endpoint'] ?? null);
             if (!$ep) fail(400, 'bad_endpoint', 'Tenhle prohlížeč upozornění neumí.');
@@ -1088,25 +1207,17 @@ try {
             send_json(['ok' => true]);
         }
         if (count($seg) === 3 && $seg[2] === 'photo' && $method === 'GET') {
-            if (!$isOwner()) {
-                if (!check_token($SECRET, gift_scope($g), $_GET['t'] ?? null)) fail(401, 'bad_token', 'Platnost odkazu vypršela. Otevři dárek znovu.');
-                if (is_locked($g)) fail(423, 'locked', 'Dárek ještě nejde rozbalit.');
-            }
-            $m = !empty($g['photo']['file']['id']) ? file_meta($g['photo']['file']['id']) : null;
-            if (!$m) fail(404, 'not_found', 'Fotka nenalezena.');
-            send_image($m);
+            $guard($hasFileToken);
+            send_media(!empty($g['photo']['file']['id']) ? file_meta($g['photo']['file']['id']) : null, 'Fotka nenalezena.');
         }
         if (count($seg) === 3 && $seg[2] === 'clip' && $method === 'GET') {
-            if (!$isOwner()) {
-                if (!check_token($SECRET, gift_scope($g), $_GET['t'] ?? null)) fail(401, 'bad_token', 'Platnost odkazu vypršela. Otevři dárek znovu.');
-                if (is_locked($g)) fail(423, 'locked', 'Dárek ještě nejde rozbalit.');
-            }
-            send_media(!empty($g['clip']['file']['id']) ? file_meta($g['clip']['file']['id']) : null, 'Vzkaz');
+            $guard($hasFileToken);
+            send_media(!empty($g['clip']['file']['id']) ? file_meta($g['clip']['file']['id']) : null, 'Vzkaz nenalezen.');
         }
         // the recipient's unwrapping video: only when the creator asked for it, only from someone who unwrapped the box
         if (count($seg) === 3 && $seg[2] === 'reaction' && $method === 'POST') {
             if (!$g['askReaction']) fail(403, 'not_wanted', 'U tohohle dárku se reakce nenahrává.');
-            if (!check_token($SECRET, gift_scope($g), $_SERVER['HTTP_X_GIFT_TOKEN'] ?? null)) fail(401, 'bad_token', 'Platnost odkazu vypršela. Otevři dárek znovu.');
+            if (!$hasGiftToken) fail(401, 'bad_token', 'Platnost odkazu vypršela. Otevři dárek znovu.');
             $mb = $MB($MAX_UPLOAD);
             if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $MAX_UPLOAD) fail(413, 'too_large', "Nahrávka je větší než $mb MB.");
             $buf = (string) file_get_contents('php://input');
@@ -1118,8 +1229,7 @@ try {
             $old = $g['reaction']['file'] ?? null;
             if ((int) ($owner['usedBytes'] ?? 0) - (int) ($old['size'] ?? 0) + strlen($buf) > $MAX_STORAGE) fail(413, 'quota', 'Dílna dárce už nemá na video místo.');
             $meta = ['id' => random_id(12), 'owner' => $g['owner'], 'name' => 'reakce', 'size' => strlen($buf), 'type' => $type, 'createdAt' => now_iso()];
-            file_put_contents("$FILES/{$meta['id']}.pdf", $buf);
-            write_atomic("$FILES/{$meta['id']}.json", json_encode($meta, JSON_UNESCAPED_UNICODE));
+            save_file($meta, $buf);
             $fresh = get_gift($g['code']) ?: $g;
             $fresh['reaction'] = [
                 'file' => ['id' => $meta['id'], 'name' => $meta['name'], 'size' => $meta['size'], 'type' => $type],
@@ -1132,10 +1242,7 @@ try {
             send_json(['ok' => true], 201);
         }
         if (count($seg) === 5 && $seg[2] === 'items' && $seg[4] === 'file' && $method === 'GET') {
-            if (!$isOwner()) {
-                if (!check_token($SECRET, gift_scope($g), $_GET['t'] ?? null)) fail(401, 'bad_token', 'Platnost odkazu vypršela. Otevři dárek znovu.');
-                if (is_locked($g)) fail(423, 'locked', 'Dárek ještě nejde rozbalit.');
-            }
+            $guard($hasFileToken);
             foreach ($g['items'] as $i) {
                 if ($i['id'] === $seg[3] && !empty($i['file'])) send_pdf($i['file']['id'], $i['file']['name'], ($_GET['dl'] ?? '') === '1');
             }
@@ -1156,7 +1263,7 @@ try {
             if ($email === null) fail(400, 'bad_email', 'Tohle nevypadá jako e-mailová adresa.');
             $now = now_iso();
             $name = clean_name($b['name'] ?? '');
-            $w = ['id' => random_id(9), 'name' => $name !== '' ? $name : 'Moje dílna', 'email' => $email, 'keyHash' => '', 'keyEnc' => '', 'usedBytes' => 0, 'createdAt' => $now, 'updatedAt' => $now];
+            $w = ['id' => random_id(9), 'name' => $name !== '' ? $name : 'Moje dílna', 'email' => $email, 'keyHash' => '', 'keyEnc' => '', 'usedBytes' => 0, 'theme' => theme_of($b['theme'] ?? null), 'createdAt' => $now, 'updatedAt' => $now];
             $key = new_key_for($w);
             put_workshop($w);
             index_email($w['id'], '', $email);
@@ -1277,17 +1384,15 @@ try {
                     $meta['w'] = $dim($_SERVER['HTTP_X_IMAGE_WIDTH'] ?? 0);
                     $meta['h'] = $dim($_SERVER['HTTP_X_IMAGE_HEIGHT'] ?? 0);
                 }
-                file_put_contents("$FILES/{$meta['id']}.pdf", $buf);
-                write_atomic("$FILES/{$meta['id']}.json", json_encode($meta, JSON_UNESCAPED_UNICODE));
+                save_file($meta, $buf);
                 adjust_usage($w['id'], strlen($buf));
                 send_json(['id' => $meta['id'], 'name' => $meta['name'], 'size' => $meta['size'], 'type' => $type, 'w' => $meta['w'] ?? null, 'h' => $meta['h'] ?? null, 'duration' => $meta['duration'] ?? null], 201);
             }
             if (count($seg) === 3 && $method === 'GET') {
                 $m = file_meta($seg[2]);
                 if (!$m || ($m['owner'] ?? null) !== $w['id']) fail(404, 'not_found', 'Soubor nenalezen.');
-                if (is_media($m)) send_media($m, 'Vzkaz');
-                if (file_type($m) !== 'application/pdf') send_image($m);
-                send_pdf($m['id'], $m['name'], false);
+                if (file_type($m) === 'application/pdf') send_pdf($m['id'], $m['name'], false);
+                send_media($m, 'Soubor nenalezen.');
             }
         }
 
@@ -1402,7 +1507,7 @@ try {
 
             // a copy of the saved box under a new code (shares the files; stats, schedule and recipient start fresh)
             if (count($seg) === 4 && $seg[3] === 'reaction' && $method === 'GET') {
-                send_media(!empty($g['reaction']['file']['id']) ? file_meta($g['reaction']['file']['id']) : null, 'Video');
+                send_media(!empty($g['reaction']['file']['id']) ? file_meta($g['reaction']['file']['id']) : null, 'Video nenalezeno.');
             }
             if (count($seg) === 4 && $seg[3] === 'reaction' && $method === 'DELETE') {
                 if (!empty($g['reaction']['file'])) {

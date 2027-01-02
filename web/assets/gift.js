@@ -414,7 +414,7 @@ import "./voucher.js";
     try {
       const res = await api(`gifts/${code}/open`, { method: "POST", body });
       if (res.token) store(key("t"), res.token);
-      openSequence(res.gift, res.token, res.preview);
+      openSequence(res);
     } catch (err) {
       busy = false;
       $("openBtn").disabled = false;
@@ -447,24 +447,44 @@ import "./voucher.js";
   const revealed = () => Math.min(total(), Math.max(0, Number(store(key("n"))) || 0));
   const toTop = (smooth = true) => scrollTo({ top: 0, behavior: smooth && !reduce ? "smooth" : "auto" });
 
-  /** address below api/ */
-  function filePath(it) {
-    const g = opened.g;
-    return `gifts/${encodeURIComponent(g.code)}/items/${encodeURIComponent(it.id)}/file?t=${encodeURIComponent(opened.token)}`;
+  /* ---------- files of the box ----------
+     Their addresses carry a token that lasts only minutes, so one is made right before every use;
+     the browser asks for a fresh token when the page has been open for longer. */
+  const box = () => `gifts/${encodeURIComponent(opened.g.code)}`;
+  const keepFiles = (o, r) => { o.files = { t: r.fileToken, until: Date.now() + (r.fileTokenSeconds - 30) * 1000 }; };
+  /** sub: photo | clip | items/<id>/file → address below api/ */
+  async function fileUrl(sub) {
+    const o = opened, base = box();
+    if (Date.now() > o.files.until) keepFiles(o, await api(`${base}/file-token`, { method: "POST", headers: { "X-Gift-Token": o.token || "" } }));
+    return `${base}/${sub}?t=${encodeURIComponent(o.files.t)}`;
   }
+  const getFile = async sub => window.XD.fetch(await fileUrl(sub));
+  async function saveFile(sub, name) {
+    const a = document.createElement("a");
+    try {
+      if (window.XD.isLocal()) { a.href = URL.createObjectURL(await (await getFile(sub)).blob()); a.download = name || "poukaz.pdf"; }
+      else a.href = `api/${await fileUrl(sub)}&dl=1`;
+      a.click();
+    } catch (err) { say(err.message); }
+  }
+  const itemFile = it => `items/${encodeURIComponent(it.id)}/file`;
   function fileActions(it) {
     if (!it.file) return "";
     return `<span class="actions">
       <button type="button" class="btn small gold" data-voucher="${esc(it.id)}" aria-haspopup="dialog">Otevřít poukaz</button>
-      <a class="btn small ghost" href="api/${filePath(it)}&dl=1">Stáhnout PDF</a>
+      <button type="button" class="btn small ghost" data-save="${esc(it.id)}">Stáhnout PDF</button>
       <span class="file-meta">${esc(formatSize(it.file.size))}</span>
     </span>`;
   }
   document.addEventListener("click", e => {
+    const btn = e.target.closest("[data-save]"), it = btn && opened?.g.items.find(i => i.id === btn.dataset.save);
+    if (it?.file) saveFile(itemFile(it), it.file.name);
+  });
+  document.addEventListener("click", e => {
     const btn = e.target.closest("[data-voucher]"), it = btn && opened?.g.items.find(i => i.id === btn.dataset.voucher);
     if (!it?.file) return;
     const a = W.normalize(opened.g.appearance);
-    window.XDvoucher.open(btn, filePath(it), it.name || "Překvapení", { id: it.id, vars: W.vars(a), seal: a.seal, ribbon: a.ribbonStyle !== "none" });
+    window.XDvoucher.open(btn, { get: () => getFile(itemFile(it)), save: () => saveFile(itemFile(it), it.file.name) }, it.name || "Překvapení", { id: it.id, vars: W.vars(a), seal: a.seal, ribbon: a.ribbonStyle !== "none" });
   });
   // the PDF engine is big: fetch it as soon as a finger or the mouse is on the button
   for (const type of ["pointerover", "focusin"]) document.addEventListener(type, e => { if (e.target.closest?.("[data-voucher]")) window.XDvoucher.warm(); });
@@ -472,7 +492,8 @@ import "./voucher.js";
   function photoHtml(g, delay) {
     const p = g.photo;
     if (!p) return "";
-    const src = `api/gifts/${encodeURIComponent(g.code)}/photo?t=${encodeURIComponent(opened.token)}`;
+    // loaded once, see showPhoto(); until then an empty picture of the same shape
+    const src = opened.photoUrl || "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
     const ratio = p.w && p.h ? `${p.w} / ${p.h}` : "4 / 3";
     const cap = p.caption ? `<figcaption>${esc(p.caption)}</figcaption>` : "";
     const style = `animation-delay:${delay}s;--ratio:${ratio}`;
@@ -487,6 +508,16 @@ import "./voucher.js";
         </figure>`;
   }
 
+  async function showPhoto(keepsake) {
+    const o = opened, btn = keepsake.querySelector("button");
+    if (o.photoUrl) return;
+    btn.disabled = true;
+    o.photo ??= getFile("photo").then(async r => { if (!r.ok) throw new Error("photo"); return URL.createObjectURL(await r.blob()); });
+    try { o.photoUrl = await o.photo; } catch { o.photo = null; return; }        // the next redraw tries again
+    keepsake.querySelector("img").src = o.photoUrl;
+    btn.disabled = false;
+  }
+
   function itemHtml(it, i, { delay = 0, cls = "" } = {}) {
     return `<li class="${cls}" data-i="${i}" style="${cls === "seen" ? "" : `animation-delay:${delay}s`}">
       <span class="num" aria-hidden="true">${i + 1}</span>
@@ -497,7 +528,8 @@ import "./voucher.js";
   }
   const dotsHtml = n => `<div class="seq-dots" aria-hidden="true">${opened.g.items.map((_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</div>`;
 
-  function openSequence(g, token, isPreview) {
+  function openSequence(res) {
+    const { gift: g, token, preview: isPreview } = res;
     const chosen = store(key("m"));
     opened = {
       g, token, preview: isPreview,
@@ -506,6 +538,7 @@ import "./voucher.js";
         : g.reveal === "choice" ? (chosen === "all" || chosen === "sequential" ? chosen : null) : (g.reveal || "all"),
       view: "box"
     };
+    keepFiles(opened, res);
     if (!isPreview && token && rx.stream) rxStart(token);
     if (reduce) { present.hidden = true; enterOpened(); busy = false; return; }
     toTop();                                   // the present must be on screen for the effect
@@ -565,7 +598,7 @@ import "./voucher.js";
     $("rewrap").addEventListener("click", rewrap);
     wireClip();
     const keepsake = reveal.querySelector(".keepsake");
-    keepsake?.addEventListener("click", () => window.XDkeepsake.open(keepsake, g.photo, T.postcard));
+    if (keepsake) { showPhoto(keepsake); keepsake.addEventListener("click", () => window.XDkeepsake.open(keepsake, g.photo, T.postcard)); }
     if (done && !opened.preview) wireCta();
   }
 
@@ -593,7 +626,7 @@ import "./voucher.js";
       const o = opened;
       e.target.disabled = true; e.target.textContent = "Načítám…";
       try {
-        const r = await window.XD.fetch(`gifts/${encodeURIComponent(o.g.code)}/clip?t=${encodeURIComponent(o.token || "")}`);
+        const r = await getFile("clip");
         if (!r.ok) throw new Error("clip");
         o.clipUrl = URL.createObjectURL(await r.blob());
         if (opened === o && $("clipBox")) show(true);

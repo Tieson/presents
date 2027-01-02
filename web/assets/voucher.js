@@ -16,9 +16,9 @@
   const unsealed = new Set();                    // letters whose seal is already broken
 
 
-  /** opener: the button on the page; path: the file's address below api/; name: title of the item;
+  /** opener: the button on the page; file: { get() → Response, save() downloads it }; name: title of the item;
       look: { id, vars, seal, ribbon } – the box it came from (colours, letter on the seal, tied with a ribbon?) */
-  function open(opener, path, name, look = {}) {
+  function open(opener, file, name, look = {}) {
     const sheets = [];                             // { el, page, vw, vh (pt), w, h (px at zoom 1), px, canvas, task }
     let doc = null, idx = 0, step = innerWidth, from = 0, wheelAt = 0, wheelSum = 0;
     let letter = null, across = false;             // the folded letter; across = a wide voucher, its folds stand upright
@@ -49,7 +49,7 @@
           </div>
           <div class="vv-group">
             <button type="button" class="kv-btn" data-do="print" aria-label="Vytisknout" title="Vytisknout">${icon("M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z")}</button>
-            <a class="kv-btn" href="api/${esc(path)}&amp;dl=1" aria-label="Stáhnout PDF" title="Stáhnout PDF">${icon(ICONS.save)}</a>
+            <button type="button" class="kv-btn" data-do="save" aria-label="Stáhnout PDF" title="Stáhnout PDF">${icon(ICONS.save)}</button>
           </div>
         </div>`,
 
@@ -319,7 +319,7 @@
     }
 
     async function start() {
-      const [pdf, res] = await Promise.all([engine(), window.XD.fetch(path)]);
+      const [pdf, res] = await Promise.all([engine(), file.get()]);
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || "");
       const d = await pdf.load(await res.arrayBuffer());
       if (v.isClosed()) { d.loadingTask.destroy(); return; }
@@ -490,12 +490,14 @@
       document.documentElement.classList.remove("vv-printing");
     }
     bPrint.addEventListener("click", print);
+    $("[data-do=save]").addEventListener("click", file.save);
 
     function fail(text) {
       if (v.isClosed()) return;
       wait.hidden = false;
       wait.className = "vv-wait vv-error";
-      wait.innerHTML = `<p>${esc(text)}</p><a class="btn small gold" href="api/${esc(path)}&amp;dl=1">Stáhnout PDF</a>`;
+      wait.innerHTML = `<p>${esc(text)}</p><button type="button" class="btn small gold">Stáhnout PDF</button>`;
+      wait.querySelector("button").addEventListener("click", file.save);
       if (doc) setTimeout(() => { wait.hidden = true; }, 6000);
     }
     const BROKEN = "Poukaz se tu nepodařilo zobrazit. Stáhni si ho jako PDF.";
