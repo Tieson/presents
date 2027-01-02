@@ -12,8 +12,12 @@ import path from "node:path";
  *   data/due/<code>              unlock time (ms) of a box that still has to notify when it unlocks
  *   data/subs/<scope>.json       push subscriptions (scope g-<code> | w-<workshop id>)
  *   data/inbox/<sha256>.json     last notification text for a subscription's service worker
- *   data/files/<id>.pdf + .json  uploaded file + meta (has `owner`; `type` says PDF or image,
- *                                the .pdf name is kept for every file so older data still works)
+ *   data/files/<id>.bin + .json  uploaded file + meta (has `owner`)
+ *   data/.sealed                 says the data is encrypted and with which key
+ *
+ * On a real server sealed.js sits on top: the JSON files then hold only ids and a ciphertext (`x`),
+ * <code> is a pseudonym and .bin is an encrypted file. Files from before encryption are called <id>.pdf
+ * whatever they hold; their meta says `plain` until they get encrypted.
  */
 const OPENS_KEPT = 200;
 const EMPTY_STATS = { views: 0, opens: 0, firstViewAt: null, lastViewAt: null, firstOpenAt: null, lastOpenAt: null };
@@ -53,9 +57,25 @@ export function fsStorage(dataDir) {
     return out;
   }
 
+  const mark = path.join(dataDir, ".sealed");
+  const body = meta => path.join(dirs.files, `${meta.id}.${meta.x && !meta.plain ? "bin" : "pdf"}`);
   const mailed = new Map();                // sha256(e-mail) → when an access e-mail may go out again; one process, so memory will do
 
   return {
+    /* encryption at rest: what sealed.js needs to convert older data */
+    async getMark() { await ready; return (await fs.readFile(mark, "utf8").catch(() => "")).trim() || null; },
+    async setMark(v) { await ready; await writeAtomic(mark, v); },
+    /** kind: workshops | gifts | files | emails → [[id, record], …] */
+    async listAll(kind) {
+      await ready;
+      const out = [];
+      for (const n of (await fs.readdir(dirs[kind])).filter(n => n.endsWith(".json"))) {
+        const v = await readJson(path.join(dirs[kind], n));
+        if (v) out.push([n.slice(0, -5), kind === "emails" ? v.ids || [] : v]);
+      }
+      return out;
+    },
+
     /* workshops */
     async getWorkshop(id) { await ready; return safe(id) ? readJson(path.join(dirs.workshops, `${id}.json`)) : null; },
     async putWorkshop(w) { await ready; await writeAtomic(path.join(dirs.workshops, `${w.id}.json`), JSON.stringify(w, null, 2)); },
@@ -147,6 +167,7 @@ export function fsStorage(dataDir) {
       return kind === "open" ? s.opens : s.views;   // the new count (1 = the very first)
     },
     async getStats(code) { await ready; return { ...EMPTY_STATS, ...(safe(code) ? await readJson(path.join(dirs.stats, `${code}.json`)) : null) }; },
+    async putStats(code, s) { await ready; if (safe(code) && (s.views || s.opens)) await writeAtomic(path.join(dirs.stats, `${code}.json`), JSON.stringify(s)); },
     async getStatsMany(codes) { return Promise.all(codes.map(c => this.getStats(c))); },
 
     async addOpen(code, entry) {
@@ -169,22 +190,31 @@ export function fsStorage(dataDir) {
     /* files */
     async saveFile(meta, buf) {
       await ready;
-      await fs.writeFile(path.join(dirs.files, `${meta.id}.pdf`), buf);
-      await writeAtomic(path.join(dirs.files, `${meta.id}.json`), JSON.stringify(meta));
+      await fs.writeFile(body(meta), buf);
+      await this.putFileMeta(meta);
+    },
+    async putFileMeta(meta) { await ready; await writeAtomic(path.join(dirs.files, `${meta.id}.json`), JSON.stringify(meta)); },
+    /** swaps a readable file for its encrypted version; `check` gets what was really written */
+    async replaceFile(id, buf, check) {
+      const { plain, ...meta } = (await this.getFileMeta(id)) || {};
+      if (!plain) return;
+      await fs.writeFile(body(meta), buf);
+      if (!check(await fs.readFile(body(meta)))) throw new Error(`soubor ${id} se po zašifrování liší`);
+      await this.putFileMeta(meta);
+      await fs.rm(body({ ...meta, plain }), { force: true });
     },
     async getFileMeta(id) { await ready; return safe(id) ? readJson(path.join(dirs.files, `${id}.json`)) : null; },
     async listFilesByOwner(owner) { await ready; return (await readAll(dirs.files)).filter(f => f.owner === owner); },
     async readFile(id) {
       const meta = await this.getFileMeta(id);
       if (!meta) return null;
-      try { return { meta, body: await fs.readFile(path.join(dirs.files, `${id}.pdf`)) }; }
+      try { return { meta, body: await fs.readFile(body(meta)) }; }
       catch { return null; }
     },
     async deleteFile(id) {
       await ready;
       if (!safe(id)) return;
-      await fs.rm(path.join(dirs.files, `${id}.pdf`), { force: true });
-      await fs.rm(path.join(dirs.files, `${id}.json`), { force: true });
+      for (const ext of ["bin", "pdf", "json"]) await fs.rm(path.join(dirs.files, `${id}.${ext}`), { force: true });
     }
   };
 }

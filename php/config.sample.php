@@ -1,7 +1,8 @@
 <?php
 // Zkopíruj jako config.php a vyplň. Hodnoty z proměnných prostředí mají přednost.
 return [
-    // Tajný klíč aplikace (povinný, aspoň 16 znaků): podepisuje přihlášení do dílen a šifruje jejich odkazy.
+    // Tajný klíč aplikace (povinný, aspoň 16 znaků): podepisuje přihlášení do dílen a šifruje všechna data i soubory.
+    // Nikdy ho neměň a ulož si ho i jinam: data jsou jím zašifrovaná a bez něj je nikdo nepřečte.
     // Vygeneruj třeba: openssl rand -base64 32. Musí být stejný jako v Node verzi, pokud mezi nimi přenášíš data.
     'APP_SECRET' => '',
 
@@ -21,7 +22,7 @@ return [
     // ---- E-maily s odkazem do dílny (nepovinné) ----
     // Zapnou se, když jsou vyplněné SMTP_HOST, MAIL_FROM a APP_URL. Údaje najdeš u e-mailové schránky na hostingu.
     'APP_URL' => '',              // veřejná adresa webu bez lomítka na konci, např. https://darky.example.cz
-    'MAIL_FROM' => '',            // odesílatel, např. Ježíškova dílna <dilna@example.cz> (adresa z tvé domény)
+    'MAIL_FROM' => '',            // odesílatel, např. Dárková dílna <dilna@example.cz> (adresa z tvé domény)
     'MAIL_REPLY_TO' => '',        // nepovinné: kam půjdou odpovědi
     'SMTP_HOST' => '',            // např. smtp.example.cz
     'SMTP_PORT' => 465,           // 465 = TLS, 587 = STARTTLS

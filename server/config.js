@@ -2,6 +2,7 @@ import path from "node:path";
 import { createApp } from "./app.js";
 import { fsStorage } from "./storage/fs.js";
 import { vercelStorage } from "./storage/vercel.js";
+import { sealedStorage } from "./storage/sealed.js";
 import { redisFromEnv, blobTokenFromEnv } from "./storage/env-detect.js";
 import { mailConfigFromEnv, createMailer } from "./mail.js";
 import { pushConfigFromEnv, createPusher } from "./push.js";
@@ -22,17 +23,19 @@ export function getApp() {
     throw new Error("Na Vercelu chybí úložiště: připoj Upstash for Redis (Storage → Marketplace) a proveď Redeploy. Pokud má proměnné s prefixem, nastav STORAGE_ENV_PREFIX.");
   }
   if (!env.APP_SECRET || env.APP_SECRET.length < 16) {
-    throw new Error("Chybí proměnná APP_SECRET (aspoň 16 znaků, třeba z `openssl rand -base64 32`). Podepisuje přihlášení a šifruje odkazy do dílen.");
+    throw new Error("Chybí proměnná APP_SECRET (aspoň 16 znaků, třeba z `openssl rand -base64 32`). Podepisuje přihlášení a šifruje všechna data.");
   }
-  const storage = useCloud
+  const plain = useCloud
     ? vercelStorage({
         redisUrl: redis.url,
         redisToken: redis.token,
         blobToken: blobTokenFromEnv(env, redis.prefix),
         blobAccess: env.BLOB_ACCESS || "private",
-        keyPrefix: env.REDIS_KEY_PREFIX || "xd:"
+        // previews usually share the production database: keep them off its data
+        keyPrefix: (env.REDIS_KEY_PREFIX || "xd:") + (env.VERCEL_ENV === "preview" ? "preview:" : "")
       })
     : fsStorage(path.resolve(env.DATA_DIR || "./data"));
+  const storage = sealedStorage(plain, env.APP_SECRET);
 
   // Vercel functions accept at most ~4.5 MB request bodies
   const defaultMax = env.VERCEL ? 4 : 15;

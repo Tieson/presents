@@ -6,7 +6,7 @@
  * so a forged Host header can never put someone else's domain into a message.
  *
  *   SMTP_HOST, SMTP_PORT (465 = TLS, 587/25 = STARTTLS), SMTP_SECURE (tls | starttls | none),
- *   SMTP_USER, SMTP_PASS, MAIL_FROM ("Ježíškova dílna <dilna@example.cz>"), MAIL_REPLY_TO, APP_URL
+ *   SMTP_USER, SMTP_PASS, MAIL_FROM ("Dárková dílna <dilna@example.cz>"), MAIL_REPLY_TO, APP_URL
  */
 
 export function mailConfigFromEnv(env = process.env) {
@@ -57,13 +57,18 @@ export function createMailer(cfg, transport = null) {
 
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/** What the workshop calls itself for the occasion it's set to (XDthemes.workshop on the web) */
+const SHOP = { christmas: "Ježíškova dílna", birthday: "Narozeninová dílna", wedding: "Svatební dílna", general: "Dárková dílna" };
+const shopName = theme => SHOP[theme] || SHOP.general;
+const BYE = "Ať ti jde balení od ruky";
+
 /**
  * kind: "welcome" (just created), "link" (asked for it in the workshop),
  *       "recover" (asked for access with just the address), "rotated" (link was replaced)
  */
-export function linkMessage(kind, { name, link }) {
+export function linkMessage(kind, { name, link, theme }) {
   const subject = {
-    welcome: `Tvoje Ježíškova dílna „${name}“`,
+    welcome: `Tvoje ${shopName(theme)} „${name}“`,
     link: `Odkaz do dílny „${name}“`,
     recover: `Odkaz do dílny „${name}“`,
     rotated: `Nový odkaz do dílny „${name}“`
@@ -78,8 +83,8 @@ export function linkMessage(kind, { name, link }) {
     ? "Pokud jsi o přístup nežádal(a), tenhle e-mail klidně smaž. Bez odkazu se do dílny nikdo nedostane."
     : "Kdo má odkaz, může dárky upravovat, tak ho nikomu nepřeposílej.";
 
-  const text = `Ahoj,\n\n${lead}\n\n${link}\n\n${foot}\n\nVeselé Vánoce\nJežíškova dílna\n`;
-  return { subject, text, html: linkHtml(name, lead, linkRows(link, "24px 32px"), foot) };
+  const text = `Ahoj,\n\n${lead}\n\n${link}\n\n${foot}\n\n${BYE}\n${shopName(theme)}\n`;
+  return { subject, text, html: linkHtml(shopName(theme), name, lead, linkRows(link, "24px 32px"), foot) };
 }
 
 const linkRows = (link, pad) => `<tr><td align="center" style="padding:${pad}">
@@ -87,21 +92,21 @@ const linkRows = (link, pad) => `<tr><td align="center" style="padding:${pad}">
 </td></tr>
 <tr><td style="padding:0 32px;font:12px/1.5 'Courier New',monospace;color:#b7b29a;word-break:break-all;text-align:center">${escHtml(link)}</td></tr>`;
 
-const linkHtml = (heading, lead, rows, foot) => `<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">
+const linkHtml = (shop, heading, lead, rows, foot) => `<!doctype html><html lang="cs"><body style="margin:0;padding:0;background:#05140e">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#05140e;padding:32px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#0b241a;border:1px solid #d6b26a;font-family:Georgia,'Times New Roman',serif;color:#f3ead6">
 <tr><td style="padding:36px 32px 8px;text-align:center">
-<p style="margin:0;font:12px/1 Arial,sans-serif;letter-spacing:4px;text-transform:uppercase;color:#d6b26a">Ježíškova dílna</p>
+<p style="margin:0;font:12px/1 Arial,sans-serif;letter-spacing:4px;text-transform:uppercase;color:#d6b26a">${shop}</p>
 <h1 style="margin:14px 0 0;font-weight:normal;font-style:italic;font-size:30px;line-height:1.15;color:#f6e3ad">${escHtml(heading)}</h1>
 </td></tr>
 <tr><td style="padding:18px 32px 0;font:16px/1.55 Arial,sans-serif;color:#e8e0cc">Ahoj,<br>${escHtml(lead)}</td></tr>
 ${rows}
-<tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">${escHtml(foot)}<br><br>Veselé Vánoce<br>Ježíškova dílna</td></tr>
+<tr><td style="padding:22px 32px 32px;font:13px/1.55 Arial,sans-serif;color:#b7b29a">${escHtml(foot)}<br><br>${BYE}<br>${shop}</td></tr>
 </table></td></tr></table></body></html>`;
 
 /**
  * Asked for access by e-mail: every workshop saved with that address in one message.
- * items: [{ name, link, gifts, createdAt }]; a single one gets the plain "recover" message.
+ * items: [{ name, link, theme, gifts, createdAt }]; a single one gets the plain "recover" message.
  */
 export function accessMessage(items) {
   if (items.length === 1) return linkMessage("recover", items[0]);
@@ -112,8 +117,8 @@ export function accessMessage(items) {
     new Intl.DateTimeFormat("cs-CZ", { timeZone: "Europe/Prague", day: "numeric", month: "numeric", year: "numeric" }).format(new Date(w.createdAt))}`;
   return {
     subject: `Odkazy do tvých dílen (${items.length})`,
-    text: `Ahoj,\n\n${lead}\n\n${items.map(w => `${w.name} (${about(w)})\n${w.link}`).join("\n\n")}\n\n${foot}\n\nVeselé Vánoce\nJežíškova dílna\n`,
-    html: linkHtml("Tvoje dílny", lead, items.map(w => `<tr><td style="padding:28px 32px 0;text-align:center"><span style="font-style:italic;font-size:22px;line-height:1.2;color:#f6e3ad">${escHtml(w.name)}</span><br>
+    text: `Ahoj,\n\n${lead}\n\n${items.map(w => `${w.name} (${about(w)})\n${w.link}`).join("\n\n")}\n\n${foot}\n\n${BYE}\n${shopName()}\n`,
+    html: linkHtml(shopName(), "Tvoje dílny", lead, items.map(w => `<tr><td style="padding:28px 32px 0;text-align:center"><span style="font-style:italic;font-size:22px;line-height:1.2;color:#f6e3ad">${escHtml(w.name)}</span><br>
 <span style="font:13px/1.6 Arial,sans-serif;color:#b7b29a">${escHtml(about(w))}</span></td></tr>
 ${linkRows(w.link, "12px 32px")}`).join("\n"), foot)
   };

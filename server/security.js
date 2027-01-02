@@ -102,3 +102,23 @@ export function decrypt(secret, data) {
     return Buffer.concat([d.update(buf.subarray(28)), d.final()]).toString("utf8");
   } catch { return null; }
 }
+
+/* ---------- encryption at rest (server/storage/sealed.js, php/api.php) ---------- */
+
+/** Two independent keys from APP_SECRET: one encrypts, the other turns gift codes into pseudonyms */
+export function dataKeys(secret) {
+  const derive = use => crypto.createHmac("sha256", secret).update(use).digest();
+  return { enc: derive("xd-data-enc-v1"), id: derive("xd-data-id-v1") };
+}
+/** AES-256-GCM: iv[12] | tag[16] | ciphertext. `aad` says what the data belongs to and must match when reading. */
+export function seal(key, aad, buf) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", key, iv).setAAD(Buffer.from(aad, "utf8"));
+  const ct = Buffer.concat([c.update(buf), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), ct]);
+}
+export function unseal(key, aad, buf) {
+  const d = crypto.createDecipheriv("aes-256-gcm", key, buf.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(aad, "utf8"));
+  d.setAuthTag(buf.subarray(12, 28));
+  return Buffer.concat([d.update(buf.subarray(28)), d.final()]);
+}

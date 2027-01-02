@@ -76,10 +76,19 @@ export async function run(base) {
   r = await A("PUT", "admin/gifts/" + code, { title: "Dárek pro sestřičku", showTitle: false, anytime: false, openAt: "2030-12-24T17:00:00.000Z", manualUnlock: true, items: [{ id: "abcd2", name: "Večeře", description: "", file: null }, { id: "abcd1", name: "Masáž", description: "60 min", file: { id: fid } }] });
   ok(r.s === 200 && !r.d.locked && r.d.hasPassword && r.d.items[0].id === "abcd2", "manual unlock + reorder, password kept");
   r = await anon("POST", `gifts/${code}/open`, { password: "vanoce" }); ok(r.s === 200 && r.d.gift.title === null && r.d.gift.items.length === 2, "open ok, hidden title, items visible");
-  const token = r.d.token;
+  const token = r.d.token, ftok = r.d.fileToken, pdfPath = t => `gifts/${code}/items/abcd1/file?t=${encodeURIComponent(t)}`;
+  ok(r.d.fileTokenSeconds === 600 && Math.abs(Number(ftok.split(".")[0]) - Date.now() / 1000 - 600) < 30, "addresses of files are good for 10 minutes");
   r = await anon("POST", `gifts/${code}/open`, { token }); ok(r.s === 200, "reopen with token");
-  r = await anon("GET", `gifts/${code}/items/abcd1/file?t=${encodeURIComponent(token)}&dl=1`); ok(r.s === 200 && Buffer.from(r.d).subarray(0, 5).toString() === "%PDF-", "download pdf");
-  r = await anon("GET", `gifts/${code}/items/abcd1/file?t=bad.token`); ok(r.s === 401, "pdf with bad token 401");
+  r = await anon("GET", pdfPath(ftok) + "&dl=1"); ok(r.s === 200 && Buffer.from(r.d).equals(pdf) && /^attachment/.test(r.h.get("content-disposition")), "download pdf");
+  ok(r.h.get("cache-control") === "private, no-store" && r.h.get("cross-origin-resource-policy") === "same-origin", "…never cached, not for other sites");
+  r = await anon("GET", pdfPath("bad.token")); ok(r.s === 401, "pdf with bad token 401");
+  r = await anon("GET", pdfPath("")); ok(r.s === 401, "pdf without a token 401");
+  r = await anon("GET", pdfPath(token)); ok(r.s === 401, "the long-lived token opens no file by its address");
+  r = await anon("GET", pdfPath(`${Number(ftok.split(".")[0]) + 9999}.${ftok.split(".")[1]}`)); ok(r.s === 401, "its time can't be moved");
+  r = await anon("POST", `gifts/${code}/open`, { token: ftok }); ok(r.s === 401, "a file token doesn't open the box");
+  r = await anon("POST", `gifts/${code}/file-token`, {}, { csrf: false }); ok(r.s === 401, "no fresh file token without unwrapping");
+  r = await anon("POST", `gifts/${code}/file-token`, {}, { csrf: false, headers: { "X-Gift-Token": token } }); ok(r.s === 200 && r.d.fileToken, "fresh file token for who unwrapped it");
+  r = await anon("GET", pdfPath(r.d.fileToken)); ok(r.s === 200, "…and it works");
 
   /* ---------- appearance & reveal ---------- */
   r = await A("PUT", "admin/gifts/" + code, { title: "T", anytime: true, appearance: { paper: "midnight", pattern: "snow", ribbon: "silver", ribbonStyle: "single", seal: "ABC" }, reveal: "sequential", items: [{ id: "abcd2", name: "Večeře" }, { id: "abcd1", name: "Masáž", file: { id: fid } }] });
@@ -116,7 +125,7 @@ export async function run(base) {
   ok(r.d.photo?.file?.id === img, "photo kept when not sent");
   r = await anon("GET", `gifts/${code}/photo`); ok(r.s === 401, "photo without token → 401");
   r = await anon("POST", `gifts/${code}/open`, { password: "vanoce" });
-  const ptok = r.d.token;
+  const ptok = r.d.fileToken;
   ok(r.s === 200 && r.d.gift.photo?.caption === "Na horách 2025" && r.d.gift.photo.frame === "postcard" && r.d.gift.photo.w === 1200 && !JSON.stringify(r.d.gift).includes(img), "opened box has the photo (no file id)");
   r = await anon("GET", `gifts/${code}/photo?t=${encodeURIComponent(ptok)}`);
   ok(r.s === 200 && r.h.get("content-type") === "image/jpeg" && Buffer.from(r.d).equals(jpeg), "photo with token");
@@ -139,10 +148,10 @@ export async function run(base) {
   r = await A("PUT", "admin/gifts/" + code, { title: "T", anytime: true, items: items1, clip: { file: { id: fid } } }); ok(r.d.clip === null, "a PDF isn't a message");
   r = await A("PUT", "admin/gifts/" + code, { title: "T", anytime: true, items: items1, clip: { file: { id: clipId } } });
   ok(r.d.clip?.kind === "audio" && r.d.clip.duration === 12.3, "attach the voice message");
-  r = await anon("POST", `gifts/${code}/open`, { password: "vanoce" }, { csrf: false }); const ctok = r.d.token;
+  r = await anon("POST", `gifts/${code}/open`, { password: "vanoce" }, { csrf: false }); const ctok = r.d.token, cfile = r.d.fileToken;
   ok(r.d.gift.clip?.kind === "audio" && !r.d.gift.clip.file, "recipient learns there's a message (no file id)");
   r = await anon("GET", `gifts/${code}/clip`); ok(r.s === 401, "message needs the token");
-  r = await anon("GET", `gifts/${code}/clip?t=${encodeURIComponent(ctok)}`);
+  r = await anon("GET", `gifts/${code}/clip?t=${encodeURIComponent(cfile)}`);
   ok(r.s === 200 && r.h.get("content-type") === "audio/webm" && Buffer.from(r.d).equals(webm) && /sandbox/.test(r.h.get("content-security-policy") || ""), "message plays for the recipient");
   r = await A("PUT", "admin/gifts/" + code, { title: "T", anytime: true, items: items1, clip: { file: { id: vidId } } });
   ok(r.d.clip?.kind === "video", "swap it for the video");

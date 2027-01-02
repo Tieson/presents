@@ -8,7 +8,8 @@ import { cleanEndpoint } from "./push.js";
 
 const WS_COOKIE = "xd_ws";
 const WS_TTL = 60 * 60 * 24 * 365;     // stays signed in on this device for a year
-const GIFT_TTL = 60 * 60 * 24 * 60;    // 60 days
+const GIFT_TTL = 60 * 60 * 24 * 60;    // 60 days: this browser unwrapped the box and needn't ask for the password again
+const FILE_TTL = 10 * 60;              // 10 minutes: what may stand in the address of a file
 const MAX_ITEMS = 50;
 
 /* ---------- helpers ---------- */
@@ -165,6 +166,7 @@ function publicGift(g) {
 }
 
 const giftScope = g => `gift|${g.code}|${g.passwordHash ? g.passwordHash.slice(-16) : "none"}`;
+const fileScope = g => `file|${giftScope(g)}`;
 
 function contentDisposition(name, download) {
   const safe = String(name || "poukaz.pdf").replace(/[\r\n"]/g, "");
@@ -172,40 +174,15 @@ function contentDisposition(name, download) {
   return `${download ? "attachment" : "inline"}; filename="${ascii || "poukaz.pdf"}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
 }
 
-function imageResponse(file, meta) {
-  return new Response(file, {
-    headers: {
-      "content-type": fileType(meta),
-      "content-disposition": "inline",
-      "cache-control": "private, no-store",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox"
-    }
-  });
-}
-
-function mediaResponse(file, meta) {
-  return new Response(file, {
-    headers: {
-      "content-type": fileType(meta),
-      "content-disposition": "inline",
-      "cache-control": "private, no-store",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox"
-    }
-  });
-}
-
-function pdfResponse(file, meta, download) {
-  return new Response(file, {
-    headers: {
-      "content-type": "application/pdf",
-      "content-disposition": contentDisposition(meta.name, download),
-      "cache-control": "private, no-store",
-      "x-content-type-options": "nosniff"
-    }
-  });
-}
+/** Uploaded files: never cached, never shown inside someone else's page */
+const fileResponse = (file, type, headers) => new Response(file, {
+  headers: {
+    "content-type": type, "cache-control": "private, no-store", "x-content-type-options": "nosniff",
+    "cross-origin-resource-policy": "same-origin", "referrer-policy": "no-referrer", ...headers
+  }
+});
+const mediaResponse = (file, meta) => fileResponse(file, fileType(meta), { "content-disposition": "inline", "content-security-policy": "default-src 'none'; sandbox" });
+const pdfResponse = (file, meta, download) => fileResponse(file, "application/pdf", { "content-disposition": contentDisposition(meta.name, download) });
 
 /* ---------- app ---------- */
 
@@ -294,7 +271,7 @@ export function createApp({
     const k = key || decrypt(SECRET, w.keyEnc);
     if (!k) return false;
     try {
-      await mailer.send({ to: w.email, ...linkMessage(kind, { name: w.name, link: mailer.linkFor(k) }) });
+      await mailer.send({ to: w.email, ...linkMessage(kind, { name: w.name, link: mailer.linkFor(k), theme: theme(w.theme) }) });
     } catch (err) {
       log.error?.(`E-mail (${kind}) se nepodařilo odeslat: ${err.message}`);
       return false;
@@ -313,7 +290,7 @@ export function createApp({
     if (!(await storage.claimMail(h, MAIL_GAP))) return;                   // one such e-mail per address per minute
     try {
       const items = await Promise.all(mine.map(async ({ w, key }) => (
-        { name: w.name, link: mailer.linkFor(key), gifts: await storage.countGiftsByOwner(w.id), createdAt: w.createdAt })));
+        { name: w.name, link: mailer.linkFor(key), theme: theme(w.theme), gifts: await storage.countGiftsByOwner(w.id), createdAt: w.createdAt })));
       items.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
       await mailer.send({ to: mine[0].w.email, ...accessMessage(items) });
     } catch (err) {
@@ -321,6 +298,8 @@ export function createApp({
       await storage.releaseMail(h);        // nothing went out: let them try again right away
     }
   }
+
+  const fileToken = g => ({ fileToken: signToken(SECRET, fileScope(g), FILE_TTL), fileTokenSeconds: FILE_TTL });
 
   /* ----- who looked: page views and unwraps (the creator's own visits don't count) ----- */
   async function track(g, kind) {
@@ -411,6 +390,7 @@ export function createApp({
     if (Date.now() - lastDue < 60 * 1000) return;
     lastDue = Date.now();
     try { await processDue(); } catch (err) { log.error?.(`Upozornění: ${err.message}`); }
+    try { await storage.tick?.(2500); } catch (err) { log.error?.(`Šifrování souborů: ${err.message}`); }
   }
   async function dropGiftExtras(code) {
     await storage.setDue(code, null);
@@ -524,6 +504,14 @@ export function createApp({
       const g = await storage.getGift(code);
       if (!g) return fail(404, "not_found", "Dárek s tímto kódem neexistuje.");
       const isOwner = async () => { const w = await currentWorkshop(req); return !!w && g.owner === w.id; };
+      /** Who may go on: whoever unwrapped the box here (X-Gift-Token), and the creator. Otherwise the error to send. */
+      const refuse = async (ok = checkToken(SECRET, giftScope(g), req.headers.get("x-gift-token"))) => {
+        if (await isOwner()) return null;
+        if (!ok) return fail(401, "bad_token", "Platnost odkazu vypršela. Otevři dárek znovu.");
+        return isLocked(g) ? fail(423, "locked", "Dárek ještě nejde rozbalit.") : null;
+      };
+      /** the same for the address of a file, which carries only a short-lived token */
+      const refuseFile = () => refuse(checkToken(SECRET, fileScope(g), new URL(req.url).searchParams.get("t")));
 
       if (seg.length === 2 && method === "GET") {
         // ?poll=1: the waiting page checking for a ring – not a new visit
@@ -564,7 +552,13 @@ export function createApp({
         }
         if (!preview && !(await isOwner())) { await logOpen(g, req, visitor, via); await track(g, "open"); }
         // a preview hands out no token: it would let the creator's browser skip the password later
-        return json({ gift: publicGift(g), token: preview ? null : signToken(SECRET, giftScope(g), GIFT_TTL), preview });
+        return json({ gift: publicGift(g), token: preview ? null : signToken(SECRET, giftScope(g), GIFT_TTL), ...fileToken(g), preview });
+      }
+
+      // the page stays open longer than its file addresses last: a fresh token for them
+      if (seg.length === 3 && seg[2] === "file-token" && method === "POST") {
+        const refused = await refuse();
+        return refused || json(fileToken(g));
       }
 
       // the recipient's browser wants a system notification when the box unlocks or the creator rings
@@ -581,25 +575,17 @@ export function createApp({
       }
 
       if (seg.length === 3 && seg[2] === "photo" && method === "GET") {
-        if (!(await isOwner())) {
-          if (!checkToken(SECRET, giftScope(g), new URL(req.url).searchParams.get("t"))) {
-            return fail(401, "bad_token", "Platnost odkazu vypršela. Otevři dárek znovu.");
-          }
-          if (isLocked(g)) return fail(423, "locked", "Dárek ještě nejde rozbalit.");
-        }
+        const refused = await refuseFile();
+        if (refused) return refused;
         if (!g.photo?.file) return fail(404, "not_found", "Fotka nenalezena.");
         const file = await storage.readFile(g.photo.file.id);
         if (!file) return fail(404, "not_found", "Fotka nenalezena.");
-        return imageResponse(file.body, file.meta);
+        return mediaResponse(file.body, file.meta);
       }
 
       if (seg.length === 3 && seg[2] === "clip" && method === "GET") {
-        if (!(await isOwner())) {
-          if (!checkToken(SECRET, giftScope(g), new URL(req.url).searchParams.get("t"))) {
-            return fail(401, "bad_token", "Platnost odkazu vypršela. Otevři dárek znovu.");
-          }
-          if (isLocked(g)) return fail(423, "locked", "Dárek ještě nejde rozbalit.");
-        }
+        const refused = await refuseFile();
+        if (refused) return refused;
         const file = g.clip?.file ? await storage.readFile(g.clip.file.id) : null;
         if (!file) return fail(404, "not_found", "Vzkaz nenalezen.");
         return mediaResponse(file.body, file.meta);
@@ -635,18 +621,13 @@ export function createApp({
       }
 
       if (seg.length === 5 && seg[2] === "items" && seg[4] === "file" && method === "GET") {
-        const url = new URL(req.url);
-        if (!(await isOwner())) {
-          if (!checkToken(SECRET, giftScope(g), url.searchParams.get("t"))) {
-            return fail(401, "bad_token", "Platnost odkazu vypršela. Otevři dárek znovu.");
-          }
-          if (isLocked(g)) return fail(423, "locked", "Dárek ještě nejde rozbalit.");
-        }
+        const refused = await refuseFile();
+        if (refused) return refused;
         const item = g.items.find(i => i.id === seg[3]);
         if (!item?.file) return fail(404, "not_found", "Soubor nenalezen.");
         const file = await storage.readFile(item.file.id);
         if (!file) return fail(404, "not_found", "Soubor nenalezen.");
-        return pdfResponse(file.body, item.file, url.searchParams.get("dl") === "1");
+        return pdfResponse(file.body, item.file, new URL(req.url).searchParams.get("dl") === "1");
       }
       return fail(404, "not_found", "Neznámá cesta.");
     }
@@ -670,7 +651,9 @@ export function createApp({
         if (!safeEqual(auth, `Bearer ${cronSecret}`) && !safeEqual(key, cronSecret)) return fail(401, "unauthorized", "Špatný klíč pro cron.");
       }
       lastDue = Date.now();
-      return json({ ok: true, sent: await processDue(100) });
+      const sent = await processDue(100);
+      // files from before encryption at rest that still wait to be encrypted
+      return json({ ok: true, sent, unsealed: (await storage.tick?.(20000)) ?? 0 });
     }
 
     /* ----- workshop (account) ----- */
@@ -685,7 +668,7 @@ export function createApp({
         const email = cleanEmail(b.email);
         if (email === null) return fail(400, "bad_email", "Tohle nevypadá jako e-mailová adresa.");
         const now = new Date().toISOString();
-        const w = { id: randomId(9), name: cleanName(b.name) || "Moje dílna", email, keyHash: "", keyEnc: "", usedBytes: 0, createdAt: now, updatedAt: now };
+        const w = { id: randomId(9), name: cleanName(b.name) || "Moje dílna", email, keyHash: "", keyEnc: "", usedBytes: 0, theme: theme(b.theme), createdAt: now, updatedAt: now };
         const key = await newKeyFor(w);
         await storage.putWorkshop(w);
         await indexEmail(w.id, "", email);
@@ -810,7 +793,7 @@ export function createApp({
         if (seg.length === 3 && method === "GET") {
           const file = await storage.readFile(seg[2]);
           if (!file || file.meta.owner !== w.id) return fail(404, "not_found", "Soubor nenalezen.");
-          return isImage(file.meta) ? imageResponse(file.body, file.meta) : isMedia(file.meta) ? mediaResponse(file.body, file.meta) : pdfResponse(file.body, file.meta, false);
+          return isPdf(file.meta) ? pdfResponse(file.body, file.meta, false) : mediaResponse(file.body, file.meta);
         }
       }
 
@@ -974,7 +957,8 @@ export function createApp({
     try {
       return await route(req, path, visitor);
     } catch (err) {
-      console.error(err);
+      log.error?.(err);
+      if (err.code === "wrong_secret") return fail(500, err.code, err.message);
       return fail(500, "server_error", "Na serveru se něco pokazilo. Zkus to prosím znovu.");
     }
   }

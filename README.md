@@ -11,7 +11,8 @@ zadá heslo a ve stanovený čas si dárek „rozbalí“. Dárky se balí v **J
 - **Adresa** = kód ze slabik (`bekalo-mitusa`), dobře se čte i opisuje. Kód jde kdykoli vygenerovat znovu.
 - **Heslo**, nebo dárek bez hesla. Na velikosti písmen a diakritice nezáleží. Server ukládá jen otisk (PBKDF2).
 - **Čas odemčení:** Štědrý večer (24. 12. 18:00), vlastní datum a čas, nebo „kdykoli“. Navíc **ruční odemčení** jedním přepínačem.
-- **Vše kontroluje backend:** heslo, čas odemčení (podle hodin serveru) i stažení PDF. Odkaz na PDF má podepsaný token a server při každém stažení znovu ověří i zámek.
+- **Vše kontroluje backend:** heslo, čas odemčení (podle hodin serveru) i každý soubor. Přímý odkaz na soubor neexistuje: vydá ho jen aplikace, adresa platí 10 minut a server při každém stažení znovu ověří token i zámek.
+- **Šifrovaná data:** poukazy, fotky, nahrávky i obsah dárků se ukládají zašifrované (AES-256-GCM). Kdo by ukradl databázi a soubory, nepřečte nic. Viz [Šifrování uložených dat](#šifrování-uložených-dat).
 - **Vzhled krabice:** 14 papírů (i hnědý balicí, zlatý nebo mrazivě modrý) a 13 vzorů, z toho vánoční: stromky, baňky, cesmína, lízátka, perníčky, sobi, srdíčka, vločky a hvězdičky. U vzoru jde nastavit **barvu** (nabídka sedí k papíru) a **výraznost** posuvníkem. Dál 10 barev stuhy, převázání do kříže, jednou stuhou nebo bez stuhy, 6 druhů **mašle** (klasická, dvojitá, růžice, malá, jednoduchá jako v ikonce, bez mašle), 7 **ozdob** (cesmína, jehličí se šiškou, lízátko, baňka, hvězda, zvonečky, pomeranč se skořicí) a pečeť s iniciálami. Živý náhled v dílně, ikonky v seznamu boxů mají stejné barvy.
 - **Fotka nebo pohled:** do boxu jde vložit vlastní fotku. Po rozbalení ji příjemce uvidí jako polaroid s popiskem, nebo jako pohlednici s věnováním a známkou. Kliknutím ji vezme do ruky: zvětší se přímo na stránce, jde přiblížit, posouvat, pohled i otočit na druhou stranu, a odhozením nebo klepnutím vedle ji zase vrátí. Prohlížeč fotku před nahráním zmenší (max. 1600 px) a uloží znovu jako JPEG, čímž z ní zmizí i údaje o místě pořízení (EXIF/GPS). Fotka je chráněná stejně jako PDF: až po hesle a v čase odemčení.
 - **Rozbalování:** najednou, postupně (každá položka je malá krabička) nebo ať si vybere příjemce. Postup se příjemci pamatuje i po zavření stránky. „Zabalit znovu“ ho vynuluje.
@@ -48,7 +49,7 @@ vercel.json          nastavení Vercelu (build, přepisy adres, hlavičky)
 | `npm run build` | frontend do `dist/` (to nasazuje Vercel) |
 | `npm run build:php` | hotová složka `build/php/` pro PHP hosting |
 | `npm start` | samostatný Node server nad `dist/` (VPS, Docker) |
-| `npm test` | testy API proti Node backendu (souborové úložiště + Redis/Blob v paměti); `npm test -- <url>` proti libovolnému běžícímu backendu, např. PHP |
+| `npm test` | všechny testy vedle sebe: API nad soubory i nad Redisem a Blobem (v paměti), e-maily, upozornění, šifrování a převod dat, PHP (když je nainstalované). `npm test -- files` spustí jen danou část (`files`, `redis`, `mail`, `notify`, `sealed`, `php`), `npm test -- <url>` testuje běžící backend |
 
 Data jsou mezi backendy přenositelná (stejný JSON i formát hashů hesel). Popis API je v `API.md`.
 
@@ -64,11 +65,12 @@ Jednorázové nastavení:
    - **Blob** a zvol **Private**. Doplní `BLOB_READ_WRITE_TOKEN`.
    - **Sdílená databáze nebo prefix proměnných:** když integraci dáš prefix (např. `present` → `present_KV_REST_API_URL`), aplikace proměnné najde sama. `STORAGE_ENV_PREFIX=present` je potřeba jen tehdy, když je v projektu připojených víc Redis databází. Všechny klíče v Redisu začínají na `xd:`, takže se s jiným projektem nepotkají. Jiný začátek jde nastavit přes `REDIS_KEY_PREFIX`.
 3. **Settings → Environment Variables**:
-   - `APP_SECRET` = dlouhý náhodný řetězec (`openssl rand -base64 32`), povinný
+   - `APP_SECRET` = dlouhý náhodný řetězec (`openssl rand -base64 32`), povinný. Šifruje všechna data, takže ho **nikdy neměň a ulož si ho i jinam** (správce hesel). Bez něj data nikdo nepřečte.
    - volitelně `SIGNUP_CODE`, pokud nechceš, aby si dílnu mohl založit kdokoli
 4. Spusť **Redeploy**, aby se proměnné načetly.
 
 Pak už každý push do `main` nasadí produkci a každá jiná větev nebo PR dostane náhledovou adresu.
+Náhledy mají v Redisu vlastní začátek klíčů (`xd:preview:`), takže začínají bez dat a na ostré dárky nedosáhnou.
 Dílny se zakládají na `https://<projekt>.vercel.app/dilna`.
 
 > **Limit PDF na Vercelu je 4 MB.** Víc Vercel funkce v jednom požadavku nepřijme. Změní se proměnnou `MAX_UPLOAD_MB`, ale nad ~4,5 MB to nepomůže.
@@ -139,5 +141,17 @@ Test: `npm test` vyzkouší e-maily proti lokálnímu SMTP serveru. Pro PHP spus
 - Záznam rozbalení obsahuje IP adresy, tedy osobní údaje. Hlavičce `X-Forwarded-For` server věří jen od vlastní reverzní proxy a bere z ní poslední adresu, takže ji návštěvník nepodvrhne.
 - Hesla k dárkům: PBKDF2-SHA256, 210 000 iterací. Špatný pokus server zdrží o 0,6 s.
 - Kód má 12 písmen ze 70 slabik, tedy zhruba 10¹¹ kombinací. Dárek bez hesla je chráněný jen tímhle kódem.
-- Při změně hesla nebo kódu přestanou platit dřív vydané odkazy na PDF.
+- Při změně hesla nebo kódu přestanou platit dřív vydané přístupy k dárku i adresy souborů.
+- Soubory: po rozbalení dostane prohlížeč přístup k dárku na 60 dní (aby se neptal znovu na heslo), ten ale sám žádný soubor neotevře. Pro soubory slouží zvláštní token na 10 minut a stránka si o nový řekne sama. Odpověď se neukládá do mezipaměti a cizí stránka ji nevloží.
 - Postupné rozbalování hlídá jen stránka. Server po otevření pošle všechny položky naráz.
+
+### Šifrování uložených dat
+
+Databáze (Upstash), soubory (Vercel Blob) i složka `data/` obsahují jen zašifrované záznamy. Klíč se odvozuje z `APP_SECRET`, který leží jinde: v nastavení serveru (na Vercelu Settings → Environment Variables). Kdo získá data nebo jejich zálohu, nepřečte dárky, soubory, e-maily ani záznam rozbalení. Kódy dárků se ukládají jen jako otisk s klíčem, aby se s ukradenou databází nedaly dárky otevřít na webu.
+
+- **Před čím to nechrání:** kdo by ovládl běžící server i s jeho nastavením (třeba účet na Vercelu), dostane data i klíč. Server je musí umět přečíst sám, protože dárek ukazuje nepřihlášenému člověku s kódem a posílá e-maily s odkazem. Proto měj u Vercelu, Upstashe i GitHubu zapnuté dvoufázové přihlášení.
+- **Co zůstává vidět:** počet dárků v dílně, velikosti souborů, počty zobrazení a časy odemčení.
+- **PHP hosting:** `config.php` s klíčem bývá vedle dat. Klíč radši nastav jako proměnnou prostředí, nebo dej `DATA_DIR` mimo webroot, ať se neukradnou spolu.
+- **Starší data** se převedou sama při první návštěvě po nasazení: záznamy hned, soubory postupně po pár vteřinách práce (zbývající počet vrací `api/cron` jako `unsealed`). Původní záznam se smaže, až když se zašifrovaný podaří přečíst a souhlasí.
+- **Zpátky to nejde:** starší verze aplikace zašifrovaná data nepřečte. Před nasazením si můžeš v Upstashi udělat zálohu.
+- **Jiný `APP_SECRET`** aplikace pozná, ohlásí chybu a na data nesáhne.

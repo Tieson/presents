@@ -80,12 +80,13 @@ export async function runMail(base, sink) {
 
   let r = await anon("GET", "info"); ok(r.s === 200 && r.d.mail === true, "info: e-maily zapnuté");
 
-  r = await A("POST", "workshop", { name: "Dílna s e-mailem", email: "Mail.Test@Example.com" });
+  r = await A("POST", "workshop", { name: "Dílna s e-mailem", email: "Mail.Test@Example.com", theme: "birthday" });
   const key1 = r.d?.workshop?.key;
   let m = await newMail(++n);
   ok(r.s === 201 && r.d.mailed === true && m?.to.some(t => t.toLowerCase() === "mail.test@example.com"), "po založení odešle uvítací e-mail");
   ok(keyIn(m) === key1 && linkOk(m), "e-mail obsahuje tajný odkaz s adresou z APP_URL (ne z hlavičky Host)");
-  ok(/Ježíškova dílna/.test(subjectOf(m.raw)) && /Dílna s e-mailem/.test(subjectOf(m.raw)), "předmět s názvem dílny (UTF-8)");
+  ok(/Narozeninová dílna/.test(subjectOf(m.raw)) && /Dílna s e-mailem/.test(subjectOf(m.raw)), "předmět s názvem dílny (UTF-8)");
+  ok(/Narozeninová dílna/.test(mailText(m.raw)) && !/Vánoce|Ježíš/.test(mailText(m.raw)), "e-mail mluví podle příležitosti, mimo Vánoce nepřeje Vánoce");
 
   r = await A("POST", "workshop/send-link"); ok(r.s === 429, "další e-mail hned po prvním → 429");
   await wait(1100);
@@ -122,6 +123,7 @@ export async function runMail(base, sink) {
   ok(sink.messages.length === n, "několik žádostí naráz → jen jeden e-mail");
   ok(all.includes(`/dilna#klic=${keyC}`) && all.includes(`/dilna#klic=${keyD}`) && linkOk(m), "víc dílen s jednou adresou: jeden e-mail se všemi odkazy (i hned po založení)");
   ok(/Odkazy do tvých dílen \(2\)/.test(subjectOf(m.raw)) && /1 dárek, založená \d+\. \d+\. \d{4}/.test(all) && /zatím bez dárků, založená/.test(all), "u každé dílny je počet dárků a datum založení");
+  ok(!/Vánoce|Ježíš/.test(all), "ani e-mail s více dílnami");
   ok(all.includes("První &lt;b&gt;dílna&lt;/b&gt;") && !/<span[^>]*>První <b>/.test(all), "název dílny je v HTML escapovaný");
   r = await C("PUT", "workshop", { email: "" }); await wait(1100);
   r = await anon("POST", "workshop/recover", { email: many }); m = await newMail(++n);

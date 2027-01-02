@@ -7,16 +7,20 @@
  *      xd:emails     hash  sha256(e-mail) → JSON array of workshop ids (access by e-mail)
  *      xd:mailed:<h> string, expires by itself: an access e-mail went to this address a moment ago
  *      xd:gifts      hash  code → box JSON          xd:own:<id>   set of the workshop's box codes
- *      xd:files      hash  id → PDF meta JSON       xd:ownf:<id>  set of the workshop's file ids
+ *      xd:files      hash  id → file meta JSON      xd:ownf:<id>  set of the workshop's file ids
  *      xd:stats:<code> hash  views, opens, firstViewAt, lastViewAt, firstOpenAt, lastOpenAt
  *                     (separate from the box, so a visit never overwrites the creator's edit)
  *      xd:opens:<code> list  log of unwraps (JSON: time, IP, browser), newest first, at most OPENS_KEPT
  *      xd:due        zset  code → unlock time (ms): boxes that still have to notify when they unlock
  *      xd:subs:<scope> hash sha256(endpoint) → push subscription JSON   (scope g:<code> | w:<workshop id>)
  *      xd:inbox      hash  sha256(endpoint) → last notification text for the service worker
- *  - PDF files in a *private* Vercel Blob store; files are always streamed
- *    through the API after the password + unlock check, the blob URL never
- *    reaches the browser. (BLOB_ACCESS=public works for a public store too.)
+ *      xd:sealed     string, says the data is encrypted and with which key
+ *  - uploaded files in a *private* Vercel Blob store; they always go through the API after
+ *    the password + unlock check, the blob URL never reaches the browser.
+ *    (BLOB_ACCESS=public works for a public store too.)
+ *
+ * sealed.js sits on top: the JSON above then holds only ids and a ciphertext (`x`), every box code is
+ * a pseudonym and every blob is encrypted. Files from before have `plain` in their meta until converted.
  */
 const OPENS_KEPT = 200;
 
@@ -59,6 +63,12 @@ export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "p
   const blob = async () => blobImpl || (blobMod ??= await import("@vercel/blob"));   // blobImpl: tests only
 
   return {
+    /* encryption at rest: what sealed.js needs to convert older data */
+    async getMark() { return (await redis("GET", K("sealed"))) || null; },
+    async setMark(v) { await redis("SET", K("sealed"), v); },
+    /** kind: workshops | gifts | files | emails → [[id, record], …] */
+    async listAll(kind) { return Object.entries(hash(await redis("HGETALL", K(kind)))).map(([k, v]) => [k, parse(v)]); },
+
     /* workshops */
     async getWorkshop(id) { return parse(await redis("HGET", K("workshops"), id)); },
     async putWorkshop(w) { await redis("HSET", K("workshops"), w.id, JSON.stringify(w)); },
@@ -119,24 +129,45 @@ export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "p
       return Number(n);                     // the new count (1 = the very first)
     },
     async getStats(code) { return statsOf(hash(await redis("HGETALL", K(`stats:${code}`)))); },
+    async putStats(code, s) { await pipeline(Object.entries(s).filter(([, v]) => v).map(([f, v]) => ["HSET", K(`stats:${code}`), f, v])); },
     async getStatsMany(codes) { return (await pipeline(codes.map(c => ["HGETALL", K(`stats:${c}`)]))).map(r => statsOf(hash(r))); },
 
     async addOpen(code, entry) { await pipeline([["LPUSH", K(`opens:${code}`), JSON.stringify(entry)], ["LTRIM", K(`opens:${code}`), 0, OPENS_KEPT - 1]]); },
     async listOpens(code) { return ((await redis("LRANGE", K(`opens:${code}`), 0, OPENS_KEPT - 1)) || []).map(parse); },
 
     /* files */
-    async saveFile(meta, buf) {
+    async putBlob(meta, buf) {
       const { put } = await blob();
-      const type = meta.type || "application/pdf";
+      const sealed = meta.x && !meta.plain, type = sealed ? "application/octet-stream" : meta.type || "application/pdf";
       const ext = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[type] || "pdf";
-      const res = await put(`${ext === "pdf" ? "vouchers" : "photos"}/${meta.id}.${ext}`, buf, {
-        access: blobAccess,
-        addRandomSuffix: true,
-        contentType: type,
-        token: blobToken
-      });
-      await redis("HSET", K("files"), meta.id, JSON.stringify({ ...meta, url: res.url, access: blobAccess }));
+      const name = sealed ? `files/${meta.id}.bin` : `${ext === "pdf" ? "vouchers" : "photos"}/${meta.id}.${ext}`;
+      const res = await put(name, buf, { access: blobAccess, addRandomSuffix: true, contentType: type, token: blobToken });
+      return { ...meta, url: res.url, access: blobAccess };
+    },
+    async readBlob({ url, access }) {
+      const { get } = await blob();
+      const r = await get(url, { access: access || blobAccess, token: blobToken });
+      return r && r.statusCode === 200 ? r.stream : null;
+    },
+    async dropBlob({ url }) {
+      const { del } = await blob();
+      try { await del(url, { token: blobToken }); } catch { /* already gone */ }
+    },
+    async saveFile(meta, buf) {
+      await this.putFileMeta(await this.putBlob(meta, buf));
       if (meta.owner) await redis("SADD", K(`ownf:${meta.owner}`), meta.id);
+    },
+    async putFileMeta(meta) { await redis("HSET", K("files"), meta.id, JSON.stringify(meta)); },
+    /** swaps a readable file for its encrypted version; `check` gets what was really written */
+    async replaceFile(id, buf, check) {
+      const old = await this.getFileMeta(id);
+      if (!old?.plain) return;
+      const { plain, ...meta } = old, next = await this.putBlob(meta, buf);
+      const back = await this.readBlob(next);
+      if (!back || !check(Buffer.from(await new Response(back).arrayBuffer()))) { await this.dropBlob(next); throw new Error(`soubor ${id} se po zašifrování liší`); }
+      if (!(await this.getFileMeta(id))) { await this.dropBlob(next); return; }      // deleted meanwhile
+      await this.putFileMeta(next);
+      await this.dropBlob(old);
     },
     async getFileMeta(id) { return parse(await redis("HGET", K("files"), id)); },
     async listFilesByOwner(owner) {
@@ -147,17 +178,12 @@ export function vercelStorage({ redisUrl, redisToken, blobToken, blobAccess = "p
     async readFile(id) {
       const meta = await this.getFileMeta(id);
       if (!meta?.url) return null;
-      const { get } = await blob();
-      const r = await get(meta.url, { access: meta.access || blobAccess, token: blobToken });
-      if (!r || r.statusCode !== 200) return null;
-      return { meta, body: r.stream };
+      const body = await this.readBlob(meta);
+      return body && { meta, body };
     },
     async deleteFile(id) {
       const meta = await this.getFileMeta(id);
-      if (meta?.url) {
-        const { del } = await blob();
-        try { await del(meta.url, { token: blobToken }); } catch { /* already gone */ }
-      }
+      if (meta?.url) await this.dropBlob(meta);
       await redis("HDEL", K("files"), id);
       if (meta?.owner) await redis("SREM", K(`ownf:${meta.owner}`), id);
     }
